@@ -26,8 +26,7 @@ func TestNormalizeKingpinBoolEqualsArgs_Long(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := normalizeKingpinBoolEqualsArgs(tt.in, app.Model())
-		if !reflect.DeepEqual(got, tt.want) {
+		if got := normalizeKingpinBoolEqualsArgs(tt.in, app.Model()); !reflect.DeepEqual(got, tt.want) {
 			t.Fatalf("normalize(%v) = %v, want %v", tt.in, got, tt.want)
 		}
 	}
@@ -49,14 +48,12 @@ func TestNormalizeKingpinBoolEqualsArgs_Short(t *testing.T) {
 		{[]string{"-C=true"}, []string{"-C"}},
 		{[]string{"-D=false"}, []string{"--no-dry-run"}},
 		{[]string{"-D=true"}, []string{"-D"}},
-		{[]string{"-x=false"}, []string{"-x=false"}}, // unknown short
+		{[]string{"-x=false"}, []string{"-x=false"}},
 	}
 
 	for _, tt := range tests {
-		got := normalizeKingpinBoolEqualsArgs(tt.in, app.Model())
-		if !reflect.DeepEqual(got, tt.want) {
+		if got := normalizeKingpinBoolEqualsArgs(tt.in, app.Model()); !reflect.DeepEqual(got, tt.want) {
 			t.Fatalf("normalize(%v) = %v, want %v", tt.in, got, tt.want)
 		}
 	}
 }
-

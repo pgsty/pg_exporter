@@ -41,7 +41,7 @@ func parsePGURL(input string) (*url.URL, url.Values, error) {
 
 // RetrievePGURL retrieve pg target url from multiple sources according to precedence
 // priority: cli-args > env  > env file path
-//  1. Command Line Argument (--url -u -d)
+//  1. Command Line Argument (--url, -u)
 //  2. Environment PG_EXPORTER_URL
 //  3. From file specified via Environment PG_EXPORTER_URL_FILE
 //  4. Default url

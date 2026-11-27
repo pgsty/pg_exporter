@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"math"
@@ -19,32 +20,19 @@ func configureLogger(levelStr, formatStr string) *slog.Logger {
 	switch strings.ToLower(levelStr) {
 	case "debug":
 		level = slog.LevelDebug
-	case "info":
-		level = slog.LevelInfo
 	case "warn":
 		level = slog.LevelWarn
 	case "error":
 		level = slog.LevelError
 	default:
-		level = slog.LevelInfo // fallback to default info level
+		level = slog.LevelInfo
 	}
 
-	opts := &slog.HandlerOptions{
-		Level: level,
+	opts := &slog.HandlerOptions{Level: level}
+	if strings.EqualFold(formatStr, "json") {
+		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
 	}
-
-	var handler slog.Handler
-	switch strings.ToLower(formatStr) {
-	case "json":
-		handler = slog.NewJSONHandler(os.Stderr, opts)
-	case "logfmt", "":
-		handler = slog.NewTextHandler(os.Stderr, opts)
-	default:
-		// Be resilient to misconfiguration: fall back to logfmt.
-		handler = slog.NewTextHandler(os.Stderr, opts)
-	}
-
-	return slog.New(handler)
+	return slog.New(slog.NewTextHandler(os.Stderr, opts))
 }
 
 func loggerOrDefault() *slog.Logger {
@@ -54,135 +42,92 @@ func loggerOrDefault() *slog.Logger {
 	return slog.Default()
 }
 
-// logDebugf will log debug message
-func logDebugf(format string, v ...interface{}) {
-	loggerOrDefault().Debug(fmt.Sprintf(format, v...))
+func logf(level slog.Level, format string, args ...any) {
+	l := loggerOrDefault()
+	if !l.Enabled(context.Background(), level) {
+		return
+	}
+	l.Log(context.Background(), level, fmt.Sprintf(format, args...))
 }
 
-// logInfof will log info message
-func logInfof(format string, v ...interface{}) {
-	loggerOrDefault().Info(fmt.Sprintf(format, v...))
-}
+func logDebugf(format string, v ...any) { logf(slog.LevelDebug, format, v...) }
+func logInfof(format string, v ...any)  { logf(slog.LevelInfo, format, v...) }
+func logWarnf(format string, v ...any)  { logf(slog.LevelWarn, format, v...) }
+func logErrorf(format string, v ...any) { logf(slog.LevelError, format, v...) }
 
-// logWarnf will log warning message
-func logWarnf(format string, v ...interface{}) {
-	loggerOrDefault().Warn(fmt.Sprintf(format, v...))
-}
-
-// logErrorf will log error message
-func logErrorf(format string, v ...interface{}) {
-	loggerOrDefault().Error(fmt.Sprintf(format, v...))
-}
-
-// logError will print error message directly
-func logError(msg string) {
-	loggerOrDefault().Error(msg)
-}
-
-// logFatalf will log error message
-func logFatalf(format string, v ...interface{}) {
-	loggerOrDefault().Error(fmt.Sprintf(format, v...))
+func logFatalf(format string, v ...any) {
+	logf(slog.LevelError, format, v...)
 	os.Exit(1)
 }
 
-/* ================ Auxiliaries ================ */
+/* ================ Value Conversion ================ */
 
-// castFloat64 will cast datum into float64 with Column scale & default value.
-// Column.Scale/Column.Default are parsed when loading config, so this is hot-path safe.
-func castFloat64(t interface{}, c *Column) float64 {
+// parseFloat64 converts a raw SQL datum into a float64 using a Column's pre-parsed
+// scale and default options. Epoch timestamps and booleans are never scaled so every
+// column usage yields the same numeric value.
+func parseFloat64(raw any, c *Column) (val float64, present bool, err error) {
 	scale := 1.0
 	if c != nil && c.hasScale {
 		scale = c.scaleFactor
 	}
+	if raw == nil {
+		if c == nil || !c.hasDefault {
+			return 0, false, nil
+		}
+		return c.defaultValue * scale, true, nil
+	}
 
-	switch v := t.(type) {
+	switch v := raw.(type) {
 	case int64:
-		return float64(v) * scale
+		return float64(v) * scale, true, nil
 	case float64:
-		return v * scale
+		return v * scale, true, nil
 	case time.Time:
-		return float64(v.Unix())
+		return float64(v.Unix()), true, nil
 	case []byte:
-		strV := string(v)
-		result, err := strconv.ParseFloat(strV, 64)
-		if err != nil {
-			logWarnf("fail casting []byte to float64: %v", t)
-			return math.NaN()
-		}
-		return result * scale
+		f, err := strconv.ParseFloat(string(v), 64)
+		return f * scale, err == nil, err
 	case string:
-		result, err := strconv.ParseFloat(v, 64)
-		if err != nil {
-			logWarnf("fail casting string to float64: %v", t)
-			return math.NaN()
-		}
-		return result * scale
+		f, err := strconv.ParseFloat(v, 64)
+		return f * scale, err == nil, err
 	case bool:
 		if v {
-			return 1.0
+			return 1.0, true, nil
 		}
-		return 0.0
-	case nil:
-		if c != nil && c.hasDefault {
-			return c.defaultValue * scale
-		}
-		return math.NaN()
+		return 0.0, true, nil
 	default:
-		logWarnf("fail casting unknown to float64: %v", t)
-		return math.NaN()
+		return 0, false, fmt.Errorf("cannot cast %T to float64", raw)
 	}
 }
 
-// castHistogramFloat64 converts one raw SQL histogram observation. A NULL is
-// absent unless the column explicitly defines a default. Histogram samples are
-// required to be finite because one invalid observation invalidates the whole
-// snapshot rather than publishing a partial distribution.
-func castHistogramFloat64(t interface{}, c *Column) (value float64, present bool, err error) {
-	if t == nil && (c == nil || !c.hasDefault) {
-		return 0, false, nil
-	}
-
-	scale := 1.0
-	if c != nil && c.hasScale {
-		scale = c.scaleFactor
-	}
-	if t == nil {
-		t = c.defaultValue
-	}
-
-	// scale semantics must mirror castFloat64: epoch timestamps and booleans
-	// are never scaled, so a column yields the same value under any usage
-	switch v := t.(type) {
-	case int64:
-		value = float64(v) * scale
-	case float64:
-		value = v * scale
-	case time.Time:
-		value = float64(v.Unix())
-	case []byte:
-		value, err = strconv.ParseFloat(string(v), 64)
-		value *= scale
-	case string:
-		value, err = strconv.ParseFloat(v, 64)
-		value *= scale
-	case bool:
-		if v {
-			value = 1
-		}
-	default:
-		err = fmt.Errorf("cannot cast %T to float64", t)
-	}
+// castFloat64 converts a scalar SQL value to float64, returning NaN on NULL without default or parse error.
+func castFloat64(raw any, c *Column) float64 {
+	val, present, err := parseFloat64(raw, c)
 	if err != nil {
+		logWarnf("fail casting %T to float64: %v", raw, raw)
+		return math.NaN()
+	}
+	if !present {
+		return math.NaN()
+	}
+	return val
+}
+
+// castHistogramFloat64 converts one raw SQL histogram observation. A NULL is absent
+// unless the column defines a default; non-finite observations fail the whole snapshot.
+func castHistogramFloat64(raw any, c *Column) (float64, bool, error) {
+	val, present, err := parseFloat64(raw, c)
+	if err != nil || !present {
 		return 0, false, err
 	}
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return 0, false, fmt.Errorf("non-finite observation %v", value)
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return 0, false, fmt.Errorf("non-finite observation %v", val)
 	}
-	return value, true, nil
+	return val, true, nil
 }
 
-// encodeLabelTuple returns an unambiguous map key for an ordered label tuple.
-// Length-prefixing avoids collisions such as ["a", "bc"] and ["ab", "c"].
+// encodeLabelTuple returns a collision-safe map key for an ordered label tuple.
+// Length-prefixing avoids collisions such as ["a", "bc"] vs ["ab", "c"].
 func encodeLabelTuple(labels []string) string {
 	var b strings.Builder
 	for _, label := range labels {
@@ -193,82 +138,81 @@ func encodeLabelTuple(labels []string) string {
 	return b.String()
 }
 
-// castString will force interface{} into string
-func castString(t interface{}) string {
-	switch v := t.(type) {
+// castString converts a raw SQL label value into a string.
+func castString(raw any) string {
+	switch v := raw.(type) {
 	case int64:
-		return fmt.Sprintf("%v", v)
+		return strconv.FormatInt(v, 10)
 	case float64:
-		return fmt.Sprintf("%v", v)
+		return strconv.FormatFloat(v, 'g', -1, 64)
 	case time.Time:
-		return fmt.Sprintf("%v", v.Unix())
+		return strconv.FormatInt(v.Unix(), 10)
 	case nil:
 		return ""
 	case []byte:
-		// Try and convert to string
 		return string(v)
 	case string:
 		return v
 	case bool:
-		if v {
-			return "true"
-		}
-		return "false"
+		return strconv.FormatBool(v)
 	default:
-		logWarnf("fail casting unknown to string: %v", t)
+		logWarnf("fail casting unknown to string: %v", raw)
 		return ""
 	}
 }
 
-// parseConstLabels turn param string into prometheus.Labels
+/* ================ Option Parsing ================ */
+
+// parseConstLabels parses a comma-separated list of key=value constant labels.
 func parseConstLabels(s string) prometheus.Labels {
-	labels := make(prometheus.Labels)
 	s = strings.TrimSpace(s)
-	if len(s) == 0 {
+	if s == "" {
 		return nil
 	}
-
-	parts := strings.Split(s, ",")
-	for _, p := range parts {
-		keyValue := strings.SplitN(strings.TrimSpace(p), "=", 2)
-		if len(keyValue) != 2 {
+	labels := make(prometheus.Labels)
+	for _, p := range strings.Split(s, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+		if !ok {
 			logErrorf(`malformed labels format %q, should be "key=value"`, p)
 			continue
 		}
-		key := strings.TrimSpace(keyValue[0])
-		value := strings.TrimSpace(keyValue[1])
-		if key == "" || value == "" {
+		key, val := strings.TrimSpace(k), strings.TrimSpace(v)
+		if key == "" || val == "" {
 			continue
 		}
 		if err := validatePromLabelName(key); err != nil {
 			logWarnf("skip invalid const label name %q: %v", key, err)
 			continue
 		}
-		labels[key] = value
+		labels[key] = val
 	}
 	if len(labels) == 0 {
 		return nil
 	}
-
 	return labels
 }
 
-// parseCSV will turn a comma separated string into a []string
-func parseCSV(s string) (tags []string) {
+// parseCSV splits a comma-separated list into trimmed non-empty elements.
+func parseCSV(s string) []string {
 	s = strings.TrimSpace(s)
-	if len(s) == 0 {
+	if s == "" {
 		return nil
 	}
-
-	parts := strings.Split(s, ",")
-	for _, p := range parts {
-		if tag := strings.TrimSpace(p); len(tag) > 0 {
-			tags = append(tags, tag)
+	var items []string
+	for _, p := range strings.Split(s, ",") {
+		if item := strings.TrimSpace(p); item != "" {
+			items = append(items, item)
 		}
 	}
+	return items
+}
 
-	if len(tags) == 0 {
-		return nil
+// parseCSVSet converts a comma-separated list into a lookup set.
+func parseCSVSet(s string) map[string]bool {
+	items := parseCSV(s)
+	set := make(map[string]bool, len(items))
+	for _, item := range items {
+		set[item] = true
 	}
-	return
+	return set
 }

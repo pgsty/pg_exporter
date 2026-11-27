@@ -25,7 +25,7 @@ RUN \
   CGO_ENABLED=0 GOOS=linux go mod download
 
 COPY . /build
-ARG VERSION=v1.6.1
+ARG VERSION=v1.7.0
 ARG BRANCH=main
 ARG REVISION=HEAD
 ARG BUILD_DATE=unknown

@@ -4,7 +4,7 @@
 # License   :   Apache-2.0 @ https://github.com/pgsty/pg_exporter
 # Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
-VERSION      ?= v1.6.1
+VERSION      ?= v1.7.0
 DOCKER_REPO  ?= pgsty/pg_exporter
 BUILD_DATE   := $(shell date '+%Y%m%d%H%M%S')
 GIT_BRANCH   := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -182,16 +182,9 @@ debug:
 curl:
 	curl localhost:9630/metrics | grep -v '#' | grep pg_
 
-upload:
-	./upload.sh
-
-d: dev
-dev:
-	hugo serve
-
 .PHONY: build clean build-darwin-amd64 build-darwin-arm64 build-linux-amd64 build-linux-arm64 \
  r release release-darwin release-linux linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 \
  docker docker-build \
- install uninstall debug curl upload \
+ install uninstall debug curl \
  goreleaser-install goreleaser-snapshot goreleaser-build goreleaser-release goreleaser-test-release \
  goreleaser-check release-new goreleaser-local

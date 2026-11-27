@@ -50,6 +50,12 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 > Legacy support for PostgreSQL 9.1–9.6 is maintained separately in [`legacy/`](legacy/) (historical support, not bundled in release packages).
 
+### v1.7.0 (unreleased)
+
+- The CLI, HTTP endpoints, bundled collectors, and metric names and labels remain compatible with v1.6.1. Startup and reload continue to follow `.yml` and `.yaml` symlinks to collector directories.
+- SQL collectors resolve result columns once per query execution and log each missing scalar column once.
+- Go callers now reload the owning exporter with `(*Exporter).Reload()`. Code that used the global `PgExporter`, the package-level `Reload`, or the embedded `*sql.DB` on `Server` needs updating.
+
 ### v1.6.1
 
 Built with **Go 1.27.4**, this maintenance release hardens collector isolation, connection URL normalization, and SQL edge cases without changing public metric names, label keys, or HTTP contracts:

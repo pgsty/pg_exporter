@@ -1,0 +1,356 @@
+package exporter
+
+import (
+	"bufio"
+	"bytes"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/prometheus/client_golang/prometheus"
+)
+
+func repoRootDir(t *testing.T) string {
+	t.Helper()
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(thisFile), ".."))
+}
+
+func loadConfigDirForTest(t *testing.T, rel string) map[string]*Query {
+	t.Helper()
+	configDir := filepath.Join(repoRootDir(t), filepath.FromSlash(rel))
+	if _, err := os.Stat(configDir); err != nil {
+		t.Skipf("config dir not found: %s: %v", configDir, err)
+	}
+	queries, err := LoadConfig(configDir)
+	if err != nil {
+		t.Fatalf("LoadConfig(%s) failed: %v", configDir, err)
+	}
+	return queries
+}
+
+func hasPrimaryRoleTag(q *Query) bool {
+	return q.HasTag("primary") || q.HasTag("master") || q.HasTag("leader")
+}
+
+func hasReplicaRoleTag(q *Query) bool {
+	return q.HasTag("replica") || q.HasTag("standby") || q.HasTag("slave")
+}
+
+func branchesMutuallyExclusive(appl []*Query) bool {
+	return len(appl) == 2 &&
+		((hasPrimaryRoleTag(appl[0]) && hasReplicaRoleTag(appl[1])) ||
+			(hasReplicaRoleTag(appl[0]) && hasPrimaryRoleTag(appl[1])))
+}
+
+func assertConfigVersionCoverage(t *testing.T, relDir string, versions []int, wantPgbouncer, allowRoleSplit bool) {
+	t.Helper()
+	queries := loadConfigDirForTest(t, relDir)
+
+	byName := make(map[string][]*Query)
+	for _, q := range queries {
+		if q.HasTag("pgbouncer") != wantPgbouncer {
+			continue
+		}
+		byName[q.Name] = append(byName[q.Name], q)
+	}
+
+	for name, qs := range byName {
+		minMin := 0
+		for i, q := range qs {
+			if i == 0 || q.MinVersion < minMin {
+				minMin = q.MinVersion
+			}
+		}
+		for _, v := range versions {
+			if minMin != 0 && v < minMin {
+				continue
+			}
+			var appl []*Query
+			for _, q := range qs {
+				if (q.MinVersion != 0 && v < q.MinVersion) || (q.MaxVersion != 0 && v >= q.MaxVersion) {
+					continue
+				}
+				appl = append(appl, q)
+			}
+			if len(appl) == 0 {
+				t.Errorf("collector %q in %s has no branch for version=%d", name, relDir, v)
+				continue
+			}
+			if len(appl) > 1 && (!allowRoleSplit || !branchesMutuallyExclusive(appl)) {
+				branches := make([]string, len(appl))
+				for i, q := range appl {
+					branches[i] = q.Branch
+				}
+				t.Errorf("collector %q in %s has %d overlapping branches for version=%d: %v", name, relDir, len(appl), v, branches)
+			}
+		}
+	}
+}
+
+func TestConfigVersionCoverage(t *testing.T) {
+	t.Run("PG10..PG19", func(t *testing.T) {
+		var versions []int
+		for v := 100000; v <= 190000; v += 10000 {
+			versions = append(versions, v)
+		}
+		assertConfigVersionCoverage(t, "config", versions, false, true)
+	})
+	t.Run("PgBouncer 1.8..1.26", func(t *testing.T) {
+		var versions []int
+		for v := 10800; v <= 12600; v += 100 {
+			versions = append(versions, v)
+		}
+		assertConfigVersionCoverage(t, "config", versions, true, false)
+	})
+	t.Run("Legacy PG9.1..PG9.6", func(t *testing.T) {
+		assertConfigVersionCoverage(t, "legacy/config", []int{90100, 90200, 90300, 90400, 90500, 90600}, false, true)
+	})
+}
+
+func listSortedYAMLFiles(t *testing.T, dir string, ymlOnly bool) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s) failed: %v", dir, err)
+	}
+	var names []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		ext := filepath.Ext(entry.Name())
+		if ext == ".yml" || (!ymlOnly && ext == ".yaml") {
+			names = append(names, entry.Name())
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
+	root := repoRootDir(t)
+	cases := []struct{ name, dir, merged string }{
+		{"current", filepath.Join(root, "config"), filepath.Join(root, "pg_exporter.yml")},
+		{"legacy", filepath.Join(root, "legacy", "config"), filepath.Join(root, "legacy", "pg_exporter.yml")},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			splitQueries := make(map[string]*Query)
+			for _, name := range listSortedYAMLFiles(t, tc.dir, false) {
+				content, err := os.ReadFile(filepath.Join(tc.dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				parsed, err := ParseConfig(content)
+				if err != nil {
+					t.Fatalf("ParseConfig(%s) failed: %v", name, err)
+				}
+				for branch, q := range parsed {
+					splitQueries[branch] = q
+				}
+			}
+
+			var wantBytes []byte
+			for _, name := range listSortedYAMLFiles(t, tc.dir, true) {
+				content, err := os.ReadFile(filepath.Join(tc.dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantBytes = append(wantBytes, content...)
+			}
+
+			mergedContent, err := os.ReadFile(tc.merged)
+			if err != nil {
+				t.Fatalf("ReadFile(%s) failed: %v", tc.merged, err)
+			}
+			if !bytes.Equal(mergedContent, wantBytes) {
+				t.Fatalf("%s is not byte-for-byte generated from %s; run make conf", tc.merged, tc.dir)
+			}
+			mergedQueries, err := ParseConfig(mergedContent)
+			if err != nil {
+				t.Fatalf("ParseConfig(%s) failed: %v", tc.merged, err)
+			}
+			if !reflect.DeepEqual(splitQueries, mergedQueries) {
+				t.Fatalf("parsed queries differ between %s and %s", tc.dir, tc.merged)
+			}
+		})
+	}
+}
+
+var inlineMetricDescriptionRE = regexp.MustCompile(`^\s*-\s*[^:]+:\s*\{.*\bdescription:\s*(.+)\}\s*$`)
+
+func TestConfigStyleConventions(t *testing.T) {
+	root := repoRootDir(t)
+	for _, rel := range []string{"config", filepath.Join("legacy", "config")} {
+		dir := filepath.Join(root, rel)
+		t.Run("double_quotes/"+rel, func(t *testing.T) {
+			for _, name := range listSortedYAMLFiles(t, dir, true) {
+				path := filepath.Join(dir, name)
+				f, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				scanner := bufio.NewScanner(f)
+				for lineNo := 1; scanner.Scan(); lineNo++ {
+					m := inlineMetricDescriptionRE.FindStringSubmatch(scanner.Text())
+					if m == nil {
+						continue
+					}
+					desc := strings.TrimSpace(m[1])
+					if len(desc) < 2 || desc[0] != '"' || desc[len(desc)-1] != '"' {
+						t.Errorf("%s:%d inline metric description must use double quotes: %s", path, lineNo, desc)
+					}
+				}
+				if err := scanner.Err(); err != nil {
+					_ = f.Close()
+					t.Fatal(err)
+				}
+				if err := f.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+
+	t.Run("legacy_two_blank_lines", func(t *testing.T) {
+		dir := filepath.Join(root, "legacy", "config")
+		for _, name := range listSortedYAMLFiles(t, dir, true) {
+			path := filepath.Join(dir, name)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(data) - len(bytes.TrimRight(data, "\n")); n != 3 {
+				t.Errorf("%s must end with exactly two blank lines (3 trailing newlines), got %d", path, n)
+			}
+		}
+	})
+}
+
+func progressQueries(t *testing.T) map[string]*Query {
+	t.Helper()
+	all := loadConfigDirForTest(t, "config")
+	queries := make(map[string]*Query)
+	for key, q := range all {
+		switch q.Name {
+		case "pg_vacuuming", "pg_indexing", "pg_clustering":
+			queries[key] = q
+		}
+	}
+	return queries
+}
+
+func TestProgressCollectorsStayClusterScoped(t *testing.T) {
+	queries := progressQueries(t)
+	for version := 120000; version <= 190000; version += 10000 {
+		for _, forked := range []bool{false, true} {
+			for _, recovery := range []bool{false, true} {
+				s := NewServer("postgres://monitor@localhost/app", WithQueries(queries))
+				s.Version, s.Forked, s.Recovery = version, forked, recovery
+				s.Plan()
+				want := 3
+				if recovery || forked {
+					want = 0
+				}
+				if len(s.Collectors) != want {
+					t.Fatalf("PG %d forked=%v recovery=%v: %d collectors, want %d", version, forked, recovery, len(s.Collectors), want)
+				}
+			}
+		}
+	}
+}
+
+func TestProgressDatabaseScopeSQL(t *testing.T) {
+	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	s := NewServer(dsn, WithQueries(progressQueries(t)), WithServerConnectTimeout(2000))
+	s.db = db
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Version < 120000 {
+		t.Skip("progress collectors require PostgreSQL 12+")
+	}
+	fixture := `CREATE TEMP TABLE progress_local(i int);
+CREATE TEMP VIEW progress_fixture AS
+SELECT oid AS datid, datname, 123 AS pid, 'progress_local'::regclass::oid AS relid
+FROM pg_database WHERE datname = current_database()
+UNION ALL SELECT 0::oid, 'foreign_database', 456, 'progress_local'::regclass::oid
+UNION ALL SELECT 0::oid, 'foreign_catalog', 789, 'pg_catalog.pg_attribute'::regclass::oid;
+CREATE TEMP VIEW pg_stat_progress_vacuum AS
+SELECT *, 'scanning heap'::text AS phase, 2 AS heap_blks_total, 1 AS heap_blks_scanned,
+0 AS heap_blks_vacuumed, 1 AS indexes_total, 0 AS indexes_processed,
+0 AS dead_tuple_bytes, 0 AS delay_time FROM progress_fixture;
+CREATE TEMP VIEW pg_stat_progress_create_index AS
+SELECT *, 2 AS blocks_total, 1 AS blocks_done, 2 AS tuples_total, 1 AS tuples_done,
+2 AS partitions_total, 1 AS partitions_done, 2 AS lockers_total, 1 AS lockers_done FROM progress_fixture;
+CREATE TEMP VIEW pg_stat_progress_cluster AS
+SELECT *, 1 AS heap_tuples_scanned, 2 AS heap_blks_total, 1 AS heap_blks_scanned FROM progress_fixture;`
+	if _, err := db.Exec(fixture); err != nil {
+		t.Fatal(err)
+	}
+	var relationOID string
+	if err := db.QueryRow("SELECT 'progress_local'::regclass::oid::text").Scan(&relationOID); err != nil {
+		t.Fatal(err)
+	}
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(s)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(families) == 0 {
+		t.Fatal("no progress metrics")
+	}
+	seen := map[string]bool{}
+	for _, family := range families {
+		if len(family.Metric) != 3 {
+			t.Fatalf("%s: want 3 samples, got %d", family.GetName(), len(family.Metric))
+		}
+		for _, prefix := range []string{"pg_vacuuming_", "pg_indexing_", "pg_clustering_"} {
+			if strings.HasPrefix(family.GetName(), prefix) {
+				seen[prefix] = true
+			}
+		}
+		identities := map[string]string{}
+		for _, metric := range family.Metric {
+			var datname, relname string
+			for _, label := range metric.Label {
+				switch label.GetName() {
+				case "datname":
+					datname = label.GetValue()
+				case "relname":
+					relname = label.GetValue()
+				}
+			}
+			identities[datname] = relname
+		}
+		if len(identities) != 3 || identities[s.Database] != "progress_local" || identities["foreign_database"] != relationOID ||
+			identities["foreign_catalog"] != "pg_attribute" {
+			t.Fatalf("wrong local/foreign identity for %s: %v, foreign OID=%s", family.GetName(), identities, relationOID)
+		}
+	}
+	if len(seen) != 3 {
+		t.Fatalf("missing progress collectors: %v", seen)
+	}
+}

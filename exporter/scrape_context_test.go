@@ -2,10 +2,8 @@ package exporter
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"io"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
@@ -17,33 +15,12 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-type contextTestConnector struct {
-	query func(context.Context, string) (driver.Rows, error)
-}
-
-func (c contextTestConnector) Connect(context.Context) (driver.Conn, error) {
-	return &contextTestConn{query: c.query}, nil
-}
-func (contextTestConnector) Driver() driver.Driver { return histogramTestDriver{} }
-
-type boolTestRows struct{ *histogramTestRows }
-
-func (*boolTestRows) ColumnTypeDatabaseTypeName(int) string { return "BOOL" }
-
-type contextTestConn struct {
-	histogramTestConn
-	query func(context.Context, string) (driver.Rows, error)
-}
-
-func (c *contextTestConn) QueryContext(ctx context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
-	return c.query(ctx, q)
-}
+const blockingCollector = "slow:\n  query: SELECT slow\n  ttl: 60\n  timeout: -1\n  metrics:\n    - value: {usage: GAUGE}\n"
 
 func contextTestServer(t *testing.T, query func(context.Context, string) (driver.Rows, error)) *Server {
 	t.Helper()
 	s := NewServer("postgres://monitor@localhost/postgres", WithServerConnectTimeout(20))
-	s.DB = sql.OpenDB(contextTestConnector{query: query})
-	t.Cleanup(func() { _ = s.DB.Close() })
+	s.db = openStubDB(t, stubDBOpts{query: query})
 	s.beforeScrape = func(context.Context, *Server) error { s.UP = true; return nil }
 	s.Planned = true
 	s.ResetStats()
@@ -60,21 +37,6 @@ func contextTestCollector(t *testing.T, s *Server, definition string) *Collector
 	s.Collectors = append(s.Collectors, c)
 	s.ResetStats()
 	return c
-}
-
-const blockingCollector = "slow:\n  query: SELECT slow\n  ttl: 60\n  timeout: -1\n  metrics:\n    - value: {usage: GAUGE}\n"
-
-func scalarRows(value driver.Value) driver.Rows {
-	return &histogramTestRows{columns: []string{"value"}, values: [][]driver.Value{{value}}}
-}
-
-func awaitTest(t *testing.T, ch <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-ch:
-	case <-time.After(2 * time.Second):
-		t.Fatal("operation did not complete")
-	}
 }
 
 func TestHealthProbeDoesNotWaitForScrape(t *testing.T) {
@@ -114,7 +76,6 @@ func TestHealthProbeDoesNotWaitForScrape(t *testing.T) {
 			t.Fatalf("status = %s, want %s", got, want)
 		}
 	}
-	// Stopping the health loop must also finish while collection is blocked.
 	e.startHealthLoop()
 	stopped := make(chan struct{})
 	go func() { e.stopHealthLoop(); close(stopped) }()
@@ -131,7 +92,7 @@ func TestOldScrapeCannotOverwriteNewHealth(t *testing.T) {
 				}
 				return scalarRows(want == "replica"), nil
 			})
-			primary.Recovery = want != "replica" // older observation differs from probe
+			primary.Recovery = want != "replica"
 			child := contextTestServer(t, func(context.Context, string) (driver.Rows, error) {
 				close(entered)
 				<-release
@@ -154,12 +115,12 @@ func TestOldScrapeCannotOverwriteNewHealth(t *testing.T) {
 
 func TestHealthPoolWaitIsBounded(t *testing.T) {
 	s := contextTestServer(t, func(context.Context, string) (driver.Rows, error) { return scalarRows(false), nil })
-	s.DB.SetMaxOpenConns(1)
-	conn, err := s.DB.Conn(context.Background())
+	s.db.SetMaxOpenConns(1)
+	conn, err := s.db.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	done := make(chan struct{})
 	go func() {
 		up, _, _, err := s.ProbeHealth()
@@ -240,10 +201,6 @@ func TestMetricsCancellationKeepsFailureTTL(t *testing.T) {
 	}
 }
 
-// A client leaving during a bounded query must not turn a healthy refresh into a
-// failure cached for every scraper, nor count as a target error. The query
-// finishes on its own deadline, so a fatal collector keeps pg_up and the
-// remaining metrics intact for the next scraper.
 func TestClientCancelLetsBoundedRefreshFinish(t *testing.T) {
 	entered, release := make(chan struct{}, 1), make(chan struct{})
 	var block atomic.Bool
@@ -253,7 +210,7 @@ func TestClientCancelLetsBoundedRefreshFinish(t *testing.T) {
 			calls.Add(1)
 			if block.Load() {
 				entered <- struct{}{}
-				select { // completes only after the client has left
+				select {
 				case <-release:
 				case <-ctx.Done():
 					return nil, ctx.Err()
@@ -301,9 +258,6 @@ func TestClientCancelLetsBoundedRefreshFinish(t *testing.T) {
 	}
 }
 
-// Once the request ends, the collector already running finishes its predicates
-// and main query under its single deadline and is cached; no further collector
-// or database starts. Interrupted prechecks are not target errors either.
 func TestCanceledRequestFinishesStartedCollectorOnly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -314,7 +268,7 @@ func TestCanceledRequestFinishesStartedCollectorOnly(t *testing.T) {
 			if q == "SELECT pred1" {
 				cancel()
 			}
-			return &boolTestRows{&histogramTestRows{columns: []string{"pass"}, values: [][]driver.Value{{true}}}}, nil
+			return &stubRows{columns: []string{"pass"}, colTypes: []string{"BOOL"}, values: [][]driver.Value{{true}}}, nil
 		}
 		return scalarRows(int64(7)), nil
 	})
@@ -324,28 +278,19 @@ func TestCanceledRequestFinishesStartedCollectorOnly(t *testing.T) {
 	if strings.Join(calls, ",") != "SELECT pred1,SELECT pred2,SELECT main" {
 		t.Fatalf("unexpected SQL after cancellation: %v", calls)
 	}
-	if started.Error() != nil || started.ResultSize() != 1 {
-		t.Fatalf("started collector not cached: err=%v results=%d", started.Error(), started.ResultSize())
-	}
-	if !s.interrupted || !s.UP || s.errorCount != 0 {
-		t.Fatalf("interrupted pass counted as target error: interrupted=%v up=%v errors=%v", s.interrupted, s.UP, s.errorCount)
+	if started.Error() != nil || started.ResultSize() != 1 || !s.interrupted || !s.UP || s.errorCount != 0 {
+		t.Fatalf("unexpected interrupted state: err=%v results=%d int=%v up=%v errs=%v", started.Error(), started.ResultSize(), s.interrupted, s.UP, s.errorCount)
 	}
 
 	canceled, stop := context.WithCancel(context.Background())
 	defer stop()
 	prechecked := false
-	s.beforeScrape = func(c context.Context, s *Server) error {
-		prechecked = true
-		s.UP = false
-		stop()
-		return c.Err()
-	}
+	s.beforeScrape = func(c context.Context, s *Server) error { prechecked = true; s.UP = false; stop(); return c.Err() }
 	s.collect(canceled, make(chan prometheus.Metric, 8))
 	if !prechecked || !s.interrupted || !s.UP || s.errorCount != 0 {
 		t.Fatalf("interrupted precheck counted as target error: up=%v errors=%v", s.UP, s.errorCount)
 	}
 
-	// A real connection failure is still a target error.
 	s.beforeScrape = func(context.Context, *Server) error { return errors.New("connection refused") }
 	s.collect(context.Background(), make(chan prometheus.Metric, 8))
 	if s.interrupted || s.UP || s.errorCount != 1 {
@@ -360,29 +305,25 @@ func TestInterruptedFirstPrecheckDoesNotCountExporterError(t *testing.T) {
 		t.Fatal("collector SQL must not run after an interrupted precheck")
 		return nil, nil
 	})
-	s.beforeScrape = func(c context.Context, s *Server) error {
-		s.UP = false
-		cancel()
-		return c.Err()
-	}
+	s.beforeScrape = func(c context.Context, s *Server) error { s.UP = false; cancel(); return c.Err() }
 	e := &Exporter{server: s}
 	e.setupInternalMetrics()
 	e.collect(ctx, make(chan prometheus.Metric, 128))
-	var errors dto.Metric
-	if err := e.scrapeErrorCount.Write(&errors); err != nil {
+	var errMetric dto.Metric
+	if err := e.metrics.scrapeErrorCount.Write(&errMetric); err != nil {
 		t.Fatal(err)
 	}
-	if !s.interrupted || s.UP || s.errorCount != 0 || errors.GetCounter().GetValue() != 0 || readGauge(t, e.up) != 0 {
-		t.Fatalf("first precheck cancellation counted as a target error: interrupted=%v up=%v server_errors=%v exporter_errors=%v", s.interrupted, s.UP, s.errorCount, errors.GetCounter().GetValue())
+	if !s.interrupted || s.UP || s.errorCount != 0 || errMetric.GetCounter().GetValue() != 0 || readGauge(t, e.metrics.up) != 0 {
+		t.Fatalf("first precheck cancellation counted as target error")
 	}
 
 	s.beforeScrape = func(context.Context, *Server) error { return nil }
 	e.collect(context.Background(), make(chan prometheus.Metric, 128))
-	if err := e.scrapeErrorCount.Write(&errors); err != nil {
+	if err := e.metrics.scrapeErrorCount.Write(&errMetric); err != nil {
 		t.Fatal(err)
 	}
-	if s.interrupted || !s.UP || s.errorCount != 0 || errors.GetCounter().GetValue() != 0 || readGauge(t, e.up) != 1 {
-		t.Fatalf("next scrape did not recover: up=%v server_errors=%v exporter_errors=%v", s.UP, s.errorCount, errors.GetCounter().GetValue())
+	if s.interrupted || !s.UP || s.errorCount != 0 || errMetric.GetCounter().GetValue() != 0 || readGauge(t, e.metrics.up) != 1 {
+		t.Fatalf("next scrape did not recover")
 	}
 }
 
@@ -485,7 +426,6 @@ func TestMetricsWaitingCancellationAndAdmissionLimit(t *testing.T) {
 	if waiter.Code != 503 || calls.Load() != 1 {
 		t.Fatalf("canceled waiter executed SQL: code=%d calls=%d", waiter.Code, calls.Load())
 	}
-	// Cancellation releases the waiting slot while leaving the active scrape alone.
 	replacement, replacementDone := httptest.NewRecorder(), make(chan struct{})
 	go func() { h.ServeHTTP(replacement, httptest.NewRequest("GET", "/metrics", nil)); close(replacementDone) }()
 	select {
@@ -550,7 +490,7 @@ func TestWaitingDeadlinePreservesValidCache(t *testing.T) {
 	h := newMetricsHandler(exporter, prometheus.NewRegistry())
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/metrics", nil))
 	lastScrape := collector.lastScrape
-	exporter.lock.Lock() // configuration replacement can also hold this lock
+	exporter.lock.Lock()
 	r := httptest.NewRequest("GET", "/metrics", nil)
 	r.Header.Set("X-Prometheus-Scrape-Timeout-Seconds", "0.02")
 	w, done := httptest.NewRecorder(), make(chan struct{})
@@ -578,32 +518,33 @@ func TestPgBouncerHealthHasConnectionDuringScrape(t *testing.T) {
 	if err := server.initDB(); err != nil {
 		t.Fatal(err)
 	}
-	capacity := server.DB.Stats().MaxOpenConnections
-	_ = server.DB.Close()
+	capacity := server.db.Stats().MaxOpenConnections
+	_ = server.Close()
 	if capacity != 2 {
 		t.Fatalf("PgBouncer connection capacity: %d", capacity)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var probes atomic.Int32
 	var unreachable atomic.Bool
-	server.DB = sql.OpenDB(contextTestConnector{query: func(ctx context.Context, query string) (driver.Rows, error) {
-		if query == "SELECT slow" {
-			close(entered)
-			select {
-			case <-release:
-				return scalarRows(int64(1)), nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
+	server.db = openStubDB(t, stubDBOpts{
+		query: func(ctx context.Context, query string) (driver.Rows, error) {
+			if query == "SELECT slow" {
+				close(entered)
+				select {
+				case <-release:
+					return scalarRows(int64(1)), nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
 			}
-		}
-		probes.Add(1)
-		if unreachable.Load() {
-			return nil, errors.New("unreachable")
-		}
-		return scalarRows("PgBouncer 1.26.1"), nil
-	}})
-	server.DB.SetMaxOpenConns(capacity)
-	t.Cleanup(func() { _ = server.DB.Close() })
+			probes.Add(1)
+			if unreachable.Load() {
+				return nil, errors.New("unreachable")
+			}
+			return scalarRows("PgBouncer 1.26.1"), nil
+		},
+	})
+	server.db.SetMaxOpenConns(capacity)
 	server.beforeScrape = func(context.Context, *Server) error { server.UP = true; return nil }
 	server.Planned = true
 	contextTestCollector(t, server, blockingCollector)
@@ -632,7 +573,7 @@ func TestScrapeBudgetCancelsPredicatesAndPrechecks(t *testing.T) {
 	for _, stage := range []string{"predicate", "postgres", "pgbouncer"} {
 		t.Run(stage, func(t *testing.T) {
 			var calls atomic.Int32
-			s := contextTestServer(t, func(ctx context.Context, query string) (driver.Rows, error) {
+			s := contextTestServer(t, func(ctx context.Context, _ string) (driver.Rows, error) {
 				calls.Add(1)
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -679,26 +620,13 @@ func TestScrapeBudgetHeader(t *testing.T) {
 	}
 }
 
-type cancelDuringRows struct {
-	ctx   context.Context
-	first bool
-}
-
-func (*cancelDuringRows) Columns() []string { return []string{"value"} }
-func (*cancelDuringRows) Close() error      { return nil }
-func (r *cancelDuringRows) Next(values []driver.Value) error {
-	if !r.first {
-		r.first = true
-		values[0] = int64(1)
-		return nil
-	}
-	<-r.ctx.Done()
-	return io.EOF
-}
-
 func TestCanceledRowsCacheFailureWithoutPublishingPartialResults(t *testing.T) {
 	s := contextTestServer(t, func(ctx context.Context, _ string) (driver.Rows, error) {
-		return &cancelDuringRows{ctx: ctx}, nil
+		return &stubRows{
+			columns: []string{"value"},
+			values:  [][]driver.Value{{int64(1)}},
+			onEOF:   func() { <-ctx.Done() },
+		}, nil
 	})
 	c := contextTestCollector(t, s, blockingCollector)
 	s.scrapeBegin = time.Now()
@@ -756,5 +684,5 @@ func TestProbeDuringDBInitialization(t *testing.T) {
 		}
 	}
 	awaitTest(t, done)
-	_ = s.DB.Close()
+	_ = s.Close()
 }

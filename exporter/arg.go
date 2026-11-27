@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/alecthomas/kingpin/v2"
 	"github.com/prometheus/exporter-toolkit/web/kingpinflag"
 )
 
 var (
-	// exporter settings
 	pgURL             = kingpin.Flag("url", "postgres target url").Short('u').String()
 	configPath        = kingpin.Flag("config", "path to config dir or file").Short('c').String()
 	webConfig         = kingpinflag.AddFlags(kingpin.CommandLine, ":9630")
@@ -25,28 +26,78 @@ var (
 	failFast          = kingpin.Flag("fail-fast", "fail fast instead of waiting during start-up").Short('f').Envar("PG_EXPORTER_FAIL_FAST").Default("false").Bool()
 	connectTimeout    = kingpin.Flag("connect-timeout", "connect timeout in ms, 100 by default").Short('T').Envar("PG_EXPORTER_CONNECT_TIMEOUT").Default("100").Int()
 
-	// prometheus http
-	metricPath = kingpin.Flag("web.telemetry-path", "URL path under which to expose metrics.").Short('P').Default("/metrics").Envar("PG_EXPORTER_TELEMETRY_PATH").String()
-
-	// action
+	metricPath  = kingpin.Flag("web.telemetry-path", "URL path under which to expose metrics.").Short('P').Default("/metrics").Envar("PG_EXPORTER_TELEMETRY_PATH").String()
 	dryRun      = kingpin.Flag("dry-run", "dry run and print raw configs").Default("false").Short('D').Bool()
 	explainOnly = kingpin.Flag("explain", "explain server planned queries").Default("false").Short('E').Bool()
 
-	// logger setting
 	logLevel  = kingpin.Flag("log.level", "log level: debug|info|warn|error").Default("info").String()
 	logFormat = kingpin.Flag("log.format", "log format: logfmt|json").Default("logfmt").String()
 )
 
-// ParseArgs will parse cli args with kingpin. url and config have special treatment
+// ParseArgs parses CLI flags, initializes logging, and resolves target URL and config path.
 func ParseArgs() {
 	kingpin.Version(fmt.Sprintf("pg_exporter %s (built with %s on %s/%s)\n", Version, runtime.Version(), runtime.GOOS, runtime.GOARCH))
 	kingpin.HelpFlag.Short('h')
-	// kingpin bool flags don't accept `--flag=false` (only `--no-flag`).
-	// Normalize common `=true/false` forms to avoid confusing "unexpected false" errors.
 	_ = kingpin.MustParse(kingpin.CommandLine.Parse(normalizeKingpinBoolEqualsArgs(os.Args[1:], kingpin.CommandLine.Model())))
 	Logger = configureLogger(*logLevel, *logFormat)
 	logDebugf("init pg_exporter, configPath=%v constLabels=%v disableCache=%v autoDiscovery=%v excludeDatabase=%v includeDatabase=%v connectTimeout=%vms webConfig=%v metricPath=%v",
 		*configPath, *constLabels, *disableCache, *autoDiscovery, *excludeDatabase, *includeDatabase, *connectTimeout, *webConfig.WebListenAddresses, *metricPath)
 	*pgURL = GetPGURL()
 	*configPath = GetConfig()
+}
+
+// normalizeKingpinBoolEqualsArgs rewrites known boolean flags passed as
+// `--flag=false` or `-f=false` into kingpin's `--no-flag` syntax.
+func normalizeKingpinBoolEqualsArgs(args []string, model *kingpin.ApplicationModel) []string {
+	if len(args) == 0 || model == nil || model.FlagGroupModel == nil {
+		return args
+	}
+
+	boolFlags := make(map[string]struct{})
+	shortToLong := make(map[byte]string)
+	for _, f := range model.Flags {
+		if f == nil || !f.IsBoolFlag() {
+			continue
+		}
+		boolFlags[f.Name] = struct{}{}
+		if f.Short != 0 && f.Short <= 0x7f {
+			shortToLong[byte(f.Short)] = f.Name
+		}
+	}
+	if len(boolFlags) == 0 {
+		return args
+	}
+
+	out := make([]string, 0, len(args))
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--") {
+			if name, val, ok := strings.Cut(arg[2:], "="); ok {
+				if _, isBool := boolFlags[name]; isBool {
+					if b, err := strconv.ParseBool(val); err == nil {
+						if b {
+							out = append(out, "--"+name)
+						} else {
+							out = append(out, "--no-"+name)
+						}
+						continue
+					}
+				}
+			}
+		} else if strings.HasPrefix(arg, "-") {
+			if name, val, ok := strings.Cut(arg[1:], "="); ok && len(name) == 1 {
+				if long, exists := shortToLong[name[0]]; exists {
+					if b, err := strconv.ParseBool(val); err == nil {
+						if b {
+							out = append(out, "-"+name)
+						} else {
+							out = append(out, "--no-"+long)
+						}
+						continue
+					}
+				}
+			}
+		}
+		out = append(out, arg)
+	}
+	return out
 }
