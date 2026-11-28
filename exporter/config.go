@@ -262,17 +262,34 @@ func ParseQuery(config string) (*Query, error) {
 // LoadConfig loads a single YAML config file or all top-level YAML files in a directory
 // in lexical order, where later definitions with the same key override earlier ones.
 func LoadConfig(configPath string) (map[string]*Query, error) {
+	return loadConfig(configPath, make(map[string]bool))
+}
+
+func loadConfig(configPath string, activeDirs map[string]bool) (map[string]*Query, error) {
 	stat, err := os.Stat(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("invalid config path: %s: %w", configPath, err)
 	}
 	if stat.IsDir() {
-		return loadConfigDir(configPath)
+		return loadConfigDir(configPath, activeDirs)
 	}
 	return loadConfigFile(configPath, stat.Name())
 }
 
-func loadConfigDir(dir string) (map[string]*Query, error) {
+func loadConfigDir(dir string, activeDirs map[string]bool) (map[string]*Query, error) {
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		canonical, err = filepath.Abs(dir)
+		if err != nil {
+			canonical = filepath.Clean(dir)
+		}
+	}
+	if activeDirs[canonical] {
+		return nil, fmt.Errorf("cyclic config directory symlink detected: %s", dir)
+	}
+	activeDirs[canonical] = true
+	defer delete(activeDirs, canonical)
+
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("fail reading config dir: %s: %w", dir, err)
@@ -296,7 +313,7 @@ func loadConfigDir(dir string) (map[string]*Query, error) {
 	var firstErr error
 	for _, confPath := range confFiles {
 		// A YAML-named symlink can point to a configuration directory.
-		singleQueries, err := LoadConfig(confPath)
+		singleQueries, err := loadConfig(confPath, activeDirs)
 		if err != nil {
 			logWarnf("skip config %s due to error: %s", confPath, err.Error())
 			if firstErr == nil {

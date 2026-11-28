@@ -661,7 +661,7 @@ func (s *Server) collectQueries(ctx context.Context, ch chan<- prometheus.Metric
 }
 
 func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- prometheus.Metric) error {
-	query.collect(ctx, ch)
+	out := query.collect(ctx, ch)
 	if s.queryStats == nil {
 		s.queryStats = make(map[string]*queryStat)
 	}
@@ -670,22 +670,20 @@ func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- p
 		st = &queryStat{hasPredicate: len(query.PredicateQueries) > 0}
 		s.queryStats[query.Name] = st
 	}
-	st.cacheTTL = query.cacheTTL()
+	st.cacheTTL = out.cacheTTL
 	st.totalCount++
-	st.metricCount = float64(query.ResultSize())
-	st.duration = query.scrapeDuration.Seconds()
+	st.metricCount = float64(out.metricCount)
+	st.duration = out.execDuration
 
-	if err := query.Error(); err != nil {
+	if out.err != nil {
 		st.errorCount++
-		return err
+		return out.err
 	}
-	if query.CacheHit() {
+	if out.cacheHit {
 		st.hitCount++
 	}
-	if st.hasPredicate {
-		if skipped, _ := query.PredicateSkip(); skipped {
-			st.predicateSkipCount++
-		}
+	if st.hasPredicate && out.predicateSkipped {
+		st.predicateSkipCount++
 	}
 	return nil
 }

@@ -24,6 +24,16 @@ type resolvedMetric struct {
 	column *Column
 }
 
+// collectOutcome captures an atomic value snapshot of one Collector.collect pass.
+type collectOutcome struct {
+	cacheTTL         float64
+	execDuration     float64
+	metricCount      int
+	cacheHit         bool
+	predicateSkipped bool
+	err              error
+}
+
 // Collector holds runtime state of a Query bound to a Server.
 type Collector struct {
 	*Query
@@ -59,30 +69,32 @@ func NewCollector(q *Query, s *Server) *Collector {
 	return c
 }
 
-// Describe implements prometheus.Collector.
+// Describe implements prometheus.Collector in deterministic declared metric order.
 func (q *Collector) Describe(ch chan<- *prometheus.Desc) {
-	q.lock.Lock()
-	defer q.lock.Unlock()
-	for _, desc := range q.descriptors {
-		ch <- desc
-	}
-	for _, desc := range q.histogramDesc {
-		ch <- desc.bucket
-		ch <- desc.count
-		ch <- desc.sum
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+	for _, name := range q.MetricNames {
+		if desc, ok := q.descriptors[name]; ok {
+			ch <- desc
+		}
+		if desc, ok := q.histogramDesc[name]; ok {
+			ch <- desc.bucket
+			ch <- desc.count
+			ch <- desc.sum
+		}
 	}
 }
 
 // Collect implements prometheus.Collector.
 func (q *Collector) Collect(ch chan<- prometheus.Metric) {
-	q.collect(context.Background(), ch)
+	_ = q.collect(context.Background(), ch)
 }
 
-func (q *Collector) collect(ctx context.Context, ch chan<- prometheus.Metric) {
+func (q *Collector) collect(ctx context.Context, ch chan<- prometheus.Metric) collectOutcome {
 	q.lock.Lock()
 	defer q.lock.Unlock()
 	if ctx.Err() != nil {
-		return
+		return q.outcomeLocked()
 	}
 	q.scrapeBegin = time.Now()
 	if q.cacheExpired() || q.Server.DisableCache {
@@ -95,20 +107,57 @@ func (q *Collector) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 		q.cacheHit = true
 		q.scrapeDone = time.Now()
 	}
+	outcome := q.outcomeLocked()
 	for _, metric := range q.result {
 		select {
 		case ch <- metric:
 		case <-ctx.Done():
-			return
+			return outcome
 		}
+	}
+	return outcome
+}
+
+func (q *Collector) outcomeLocked() collectOutcome {
+	return collectOutcome{
+		cacheTTL:         q.cacheTTL(),
+		execDuration:     q.scrapeDuration.Seconds(),
+		metricCount:      len(q.result),
+		cacheHit:         q.cacheHit,
+		predicateSkipped: q.predicateSkip != "",
+		err:              q.err,
 	}
 }
 
-func (q *Collector) ResultSize() int               { return len(q.result) }
-func (q *Collector) Error() error                  { return q.err }
-func (q *Collector) PredicateSkip() (bool, string) { return q.predicateSkip != "", q.predicateSkip }
-func (q *Collector) Duration() float64             { return q.scrapeDone.Sub(q.scrapeBegin).Seconds() }
-func (q *Collector) CacheHit() bool                { return q.cacheHit }
+func (q *Collector) ResultSize() int {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+	return len(q.result)
+}
+
+func (q *Collector) Error() error {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+	return q.err
+}
+
+func (q *Collector) PredicateSkip() (bool, string) {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+	return q.predicateSkip != "", q.predicateSkip
+}
+
+func (q *Collector) Duration() float64 {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+	return q.scrapeDone.Sub(q.scrapeBegin).Seconds()
+}
+
+func (q *Collector) CacheHit() bool {
+	q.lock.RLock()
+	defer q.lock.RUnlock()
+	return q.cacheHit
+}
 
 func (q *Collector) scrapeClock() time.Time {
 	if !q.Server.scrapeBegin.IsZero() {
@@ -134,12 +183,12 @@ func (q *Collector) cacheTTL() float64 {
 // executePredicateQueries evaluates all predicate queries in order and returns
 // true only if every predicate yields a single boolean true row.
 func (q *Collector) executePredicateQueries(ctx context.Context) bool {
+	q.predicateSkip = ""
 	for i, pq := range q.PredicateQueries {
 		name := pq.Name
 		if name == "" {
 			name = strconv.Itoa(i)
 		}
-		q.predicateSkip = name
 		prefix := fmt.Sprintf("predicate query [%s] for query [%s] @ server [%s]", name, q.Name, q.Server.Database)
 
 		if pq.TTL > 0 && len(q.predicateCache) == len(q.PredicateQueries) {
@@ -149,6 +198,7 @@ func (q *Collector) executePredicateQueries(ctx context.Context) bool {
 				if entry.pass {
 					continue
 				}
+				q.predicateSkip = name
 				return false
 			}
 		}
@@ -162,12 +212,12 @@ func (q *Collector) executePredicateQueries(ctx context.Context) bool {
 			q.predicateCache[i] = predicateCacheEntry{at: q.scrapeBegin, pass: pass}
 		}
 		if !pass {
+			q.predicateSkip = name
 			logDebugf("%s returned false, null or zero rows, skipping query", prefix)
 			return false
 		}
 		logDebugf("%s returned true", prefix)
 	}
-	q.predicateSkip = ""
 	return true
 }
 
@@ -216,10 +266,10 @@ func (q *Collector) evalPredicate(ctx context.Context, pq PredicateQuery, prefix
 
 func (q *Collector) executeContext(ctx context.Context) {
 	// A failed refresh must never publish a partial result or retain a stale snapshot.
-	pending := q.result[:0]
 	q.result = nil
 	q.err = nil
 	q.predicateSkip = ""
+	var pending []prometheus.Metric
 
 	if q.Timeout != 0 {
 		logDebugf("query [%s] @ server [%s] executing begin with time limit: %v", q.Name, q.Server.Database, q.TimeoutDuration())

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"database/sql/driver"
+	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -239,4 +241,122 @@ func TestPredicateCache(t *testing.T) {
 			t.Fatalf("TTL=0 should bypass predicate cache: calls=%d err=%v", calls, c.Error())
 		}
 	})
+}
+
+func TestCollectorPredicateErrorDoesNotReportSkipped(t *testing.T) {
+	cases := []struct {
+		name  string
+		query func(context.Context, string) (driver.Rows, error)
+		want  string
+	}{
+		{
+			name: "driver error",
+			query: func(context.Context, string) (driver.Rows, error) {
+				return nil, errors.New("boom")
+			},
+			want: "boom",
+		},
+		{
+			name: "non-boolean column",
+			query: func(context.Context, string) (driver.Rows, error) {
+				return &stubRows{columns: []string{"n"}, colTypes: []string{"INT4"}, values: [][]driver.Value{{int64(1)}}}, nil
+			},
+			want: "expect bool",
+		},
+		{
+			name: "multiple rows",
+			query: func(context.Context, string) (driver.Rows, error) {
+				return &stubRows{columns: []string{"b"}, colTypes: []string{"BOOL"}, values: [][]driver.Value{{true}, {false}}}, nil
+			},
+			want: "more than one row",
+		},
+		{
+			name: "wrong column count",
+			query: func(context.Context, string) (driver.Rows, error) {
+				return &stubRows{columns: []string{"a", "b"}, colTypes: []string{"BOOL", "BOOL"}, values: [][]driver.Value{{true, true}}}, nil
+			},
+			want: "expected 1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := makeTestQuery("pred_err", []string{"datname"}, map[string]*Column{"value": {Name: "value", Usage: GAUGE}}, []string{"value"})
+			q.PredicateQueries = []PredicateQuery{{Name: "check", SQL: "SELECT true"}}
+			db := openStubDB(t, stubDBOpts{query: tc.query})
+			c := NewCollector(q, &Server{db: db, Database: "postgres"})
+			c.scrapeBegin = time.Now()
+			if c.executePredicateQueries(context.Background()) {
+				t.Fatal("expected predicate error to return false")
+			}
+			if c.Error() == nil || !strings.Contains(c.Error().Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", c.Error(), tc.want)
+			}
+			if skipped, name := c.PredicateSkip(); skipped || name != "" {
+				t.Fatalf("predicate error must not report skipped: skipped=%v name=%q", skipped, name)
+			}
+		})
+	}
+}
+
+func TestCollectorDescribeOrderAndConcurrentGetters(t *testing.T) {
+	q := makeTestQuery("det_desc", []string{"datname"}, map[string]*Column{
+		"zeta":  {Name: "zeta", Usage: GAUGE, Desc: "z"},
+		"alpha": {Name: "alpha", Usage: HISTOGRAM, Bucket: []float64{1}, Desc: "a"},
+		"beta":  {Name: "beta", Usage: COUNTER, Desc: "b"},
+	}, []string{"zeta", "alpha", "beta"})
+	c := newStubCollector(t, q, func() driver.Rows {
+		return &stubRows{columns: []string{"datname", "zeta", "alpha", "beta"}, values: [][]driver.Value{{"db", float64(1), float64(0.5), float64(2)}}}
+	}, nil)
+	c.Server.DisableCache = true
+
+	descCh := make(chan *prometheus.Desc, 8)
+	c.Describe(descCh)
+	close(descCh)
+	var names []string
+	for d := range descCh {
+		names = append(names, d.String())
+	}
+	wantSubstrings := []string{
+		`fqName: "det_desc_zeta"`,
+		`fqName: "det_desc_alpha_bucket"`,
+		`fqName: "det_desc_alpha_count"`,
+		`fqName: "det_desc_alpha_sum"`,
+		`fqName: "det_desc_beta"`,
+	}
+	if len(names) != len(wantSubstrings) {
+		t.Fatalf("Describe emitted %d descriptors, want %d", len(names), len(wantSubstrings))
+	}
+	for i, want := range wantSubstrings {
+		if !strings.Contains(names[i], want) {
+			t.Fatalf("descriptor[%d] = %s, want %s", i, names[i], want)
+		}
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = c.ResultSize()
+				_ = c.Error()
+				_, _ = c.PredicateSkip()
+				_ = c.Duration()
+				_ = c.CacheHit()
+				ch := make(chan *prometheus.Desc, 8)
+				c.Describe(ch)
+			}
+		}
+	}()
+	for range 30 {
+		ch := make(chan prometheus.Metric, 16)
+		c.Collect(ch)
+	}
+	close(stop)
+	wg.Wait()
 }

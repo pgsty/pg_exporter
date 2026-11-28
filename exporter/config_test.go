@@ -119,6 +119,19 @@ func TestLoadConfigDirectory(t *testing.T) {
 		}
 	})
 
+	t.Run("cyclic directory symlink fails safely", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Symlink(".", filepath.Join(dir, "loop.yml")); err != nil {
+			if runtime.GOOS == "windows" && (os.IsPermission(err) || errors.Is(err, syscall.Errno(1314))) {
+				t.Skipf("cannot create directory symlink: %v", err)
+			}
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(dir); err == nil || !strings.Contains(err.Error(), "cyclic config directory symlink") {
+			t.Fatalf("expected cyclic symlink error, got %v", err)
+		}
+	})
+
 	t.Run("priority and override", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1 := "q_common:\n  query: SELECT 1 AS metric\n  metrics:\n    - metric: {usage: gauge}\n"
