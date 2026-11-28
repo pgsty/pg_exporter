@@ -1,7 +1,7 @@
 package exporter
 
 import (
-	"net/http"
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,14 +15,6 @@ const (
 	healthStatusStarting
 	healthStatusPrimary
 	healthStatusReplica
-)
-
-type healthRequirement int
-
-const (
-	healthRequireAnyUp healthRequirement = iota
-	healthRequirePrimary
-	healthRequireReplica
 )
 
 func (s healthState) String() string {
@@ -40,13 +32,15 @@ func (s healthState) String() string {
 	}
 }
 
+type healthProbeFunc func(context.Context) (up, recovery, starting bool, err error)
+
 // healthMonitor owns the lock-free HTTP health snapshot and the decoupled 1s
 // background probe loop. Its zero value represents healthStatusUnknown.
 type healthMonitor struct {
 	status  atomic.Int32
 	probeMu sync.Mutex
 	loopMu  sync.Mutex
-	stopCh  chan struct{}
+	cancel  context.CancelFunc
 	doneCh  chan struct{}
 }
 
@@ -84,47 +78,30 @@ func (h *healthMonitor) set(up, recovery, starting bool) {
 	h.status.Store(int32(state))
 }
 
-// evaluate reads the atomic health snapshot once and derives both HTTP status
-// code and plain-text body from that single value.
-func (h *healthMonitor) evaluate(req healthRequirement) (statusCode int, body string) {
-	state := h.state()
-	body = state.String()
-	if state != healthStatusPrimary && state != healthStatusReplica {
-		return http.StatusServiceUnavailable, body
-	}
-	switch req {
-	case healthRequirePrimary:
-		if state == healthStatusPrimary {
-			return http.StatusOK, body
-		}
-		return http.StatusNotFound, body
-	case healthRequireReplica:
-		if state == healthStatusReplica {
-			return http.StatusOK, body
-		}
-		return http.StatusNotFound, body
-	default:
-		return http.StatusOK, body
-	}
-}
-
-func (h *healthMonitor) probe(probeFn func() (up, recovery, starting bool, err error)) error {
+func (h *healthMonitor) probe(ctx context.Context, probeFn healthProbeFunc) error {
 	h.probeMu.Lock()
 	defer h.probeMu.Unlock()
-	up, recovery, starting, err := probeFn()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	up, recovery, starting, err := probeFn(ctx)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	h.set(up, recovery, starting)
 	return err
 }
 
-func (h *healthMonitor) start(probeFn func() (up, recovery, starting bool, err error)) {
+func (h *healthMonitor) start(probeFn healthProbeFunc) {
 	h.loopMu.Lock()
-	if h.stopCh != nil {
-		h.loopMu.Unlock()
+	defer h.loopMu.Unlock()
+	if h.cancel != nil {
 		return
 	}
-	stopCh, doneCh := make(chan struct{}), make(chan struct{})
-	h.stopCh, h.doneCh = stopCh, doneCh
-	h.loopMu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
+	h.cancel = cancel
+	h.doneCh = doneCh
 
 	go func() {
 		defer close(doneCh)
@@ -133,29 +110,28 @@ func (h *healthMonitor) start(probeFn func() (up, recovery, starting bool, err e
 
 		// Decoupled 1s probe loop: HTTP health checks stay lock-free and never
 		// wait on slow or failing /metrics scrapes.
-		_ = h.probe(probeFn)
+		_ = h.probe(ctx, probeFn)
 		for {
 			select {
-			case <-stopCh:
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = h.probe(probeFn)
+				_ = h.probe(ctx, probeFn)
 			}
 		}
 	}()
 }
 
+// stop cancels any in-flight probe and waits for the loop goroutine to exit
+// while holding loopMu so concurrent start/stop calls cannot overlap two loops.
 func (h *healthMonitor) stop() {
 	h.loopMu.Lock()
-	stopCh, doneCh := h.stopCh, h.doneCh
-	h.stopCh, h.doneCh = nil, nil
-	h.loopMu.Unlock()
-
-	if stopCh == nil {
+	defer h.loopMu.Unlock()
+	if h.cancel == nil {
 		return
 	}
-	close(stopCh)
-	if doneCh != nil {
-		<-doneCh
-	}
+	h.cancel()
+	<-h.doneCh
+	h.cancel = nil
+	h.doneCh = nil
 }

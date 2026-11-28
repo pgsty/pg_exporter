@@ -132,6 +132,39 @@ func TestLoadConfigDirectory(t *testing.T) {
 		}
 	})
 
+	t.Run("relative dir with absolute cyclic symlink does not re-enter", func(t *testing.T) {
+		parent := t.TempDir()
+		confDir := filepath.Join(parent, "conf")
+		if err := os.Mkdir(confDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(confDir, "01-a.yml"), []byte("q_a:\n  query: SELECT 1 AS v\n  metrics:\n    - v: {usage: gauge}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(confDir, filepath.Join(confDir, "02-loop.yml")); err != nil {
+			if runtime.GOOS == "windows" && (os.IsPermission(err) || errors.Is(err, syscall.Errno(1314))) {
+				t.Skipf("cannot create directory symlink: %v", err)
+			}
+			t.Fatal(err)
+		}
+		origWD, err := os.Getwd()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chdir(parent); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+		queries, err := LoadConfig("conf")
+		if err != nil {
+			t.Fatalf("LoadConfig relative dir failed: %v", err)
+		}
+		if len(queries) != 1 || queries["q_a"] == nil || queries["q_a"].Priority != 101 {
+			t.Fatalf("expected q_a loaded once with priority 101, got %#v", queries["q_a"])
+		}
+	})
+
 	t.Run("priority and override", func(t *testing.T) {
 		dir := t.TempDir()
 		cfg1 := "q_common:\n  query: SELECT 1 AS metric\n  metrics:\n    - metric: {usage: gauge}\n"

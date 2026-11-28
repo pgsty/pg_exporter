@@ -132,7 +132,7 @@ func TestNewHTTPServerRoutesAndTimeouts(t *testing.T) {
 
 	e := &Exporter{server: s, servers: map[string]*Server{}}
 	e.setupInternalMetrics()
-	e.updateHealthState(true, false)
+	e.health.set(true, false, false)
 
 	reg := prometheus.NewRegistry()
 	srv := newHTTPServer(e, "/metrics", reg, reg)

@@ -56,9 +56,9 @@ func TestCollectorMissingLabelColumnFailsAtomically(t *testing.T) {
 
 func TestCollectorMissingScalarColumnWarnsOncePerExecute(t *testing.T) {
 	var logs bytes.Buffer
-	origin := Logger
-	Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	t.Cleanup(func() { Logger = origin })
+	origin := currentLogger()
+	SetLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { SetLogger(origin) })
 
 	query := makeTestQuery(
 		"test_missing_scalar",
@@ -359,4 +359,29 @@ func TestCollectorDescribeOrderAndConcurrentGetters(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+func TestCanceledEntryDoesNotReplayStaleCollectorStats(t *testing.T) {
+	q := makeTestQuery("stale_err", []string{"datname"}, map[string]*Column{"value": {Name: "value", Usage: GAUGE}}, []string{"value"})
+	c := newStubErrorCollector(t, q, errors.New("boom"))
+	s := c.Server
+	s.Collectors = []*Collector{c}
+	s.ResetStats()
+
+	ch := make(chan prometheus.Metric, 4)
+	if err := s.executeQuery(context.Background(), c, ch); err == nil {
+		t.Fatal("expected first execution error")
+	}
+	if s.queryStats[q.Name].totalCount != 1 || s.queryStats[q.Name].errorCount != 1 {
+		t.Fatalf("first execution stats = %+v", s.queryStats[q.Name])
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.executeQuery(canceled, c, ch); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled entry err = %v, want context.Canceled", err)
+	}
+	if s.queryStats[q.Name].totalCount != 1 || s.queryStats[q.Name].errorCount != 1 {
+		t.Fatalf("canceled entry must not mutate stats: %+v", s.queryStats[q.Name])
+	}
 }

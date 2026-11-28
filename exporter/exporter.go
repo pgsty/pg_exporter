@@ -61,11 +61,12 @@ type Exporter struct {
 	namespace       string
 	connectTimeout  int
 
-	// runtime state (lock order: reloadMu -> lock -> sLock -> server.lock)
+	// runtime state (strict lock order: reloadMu -> lock -> sLock -> server.lock)
 	reloadMu    sync.Mutex         // serializes Reload config reads and swaps without blocking scrapes during I/O
 	lock        collectionLock     // serializes collection, reload, and close
+	closed      bool               // set under lock and sLock during Close; prevents post-close scrapes/spawns
 	server      *Server            // primary server
-	sLock       sync.RWMutex       // guards peripheral servers map and queries reference
+	sLock       sync.RWMutex       // guards closed, peripheral servers map, and queries reference
 	servers     map[string]*Server // auto-discovered peripheral databases
 	queries     map[string]*Query
 	closingWG   sync.WaitGroup // tracks async close of removed/replaced peripheral servers
@@ -75,19 +76,11 @@ type Exporter struct {
 	health      healthMonitor
 }
 
-/* ================ Health State & Probe Loop ================ */
+/* ================ Health State ================ */
 
 func (e *Exporter) Up() bool       { return e.health.up() }
 func (e *Exporter) Recovery() bool { return e.health.recovery() }
 func (e *Exporter) Status() string { return e.health.text() }
-
-func (e *Exporter) updateHealthState(up, recovery bool) {
-	e.health.set(up, recovery, false)
-}
-
-func (e *Exporter) updateHealthStateWithStartup(up, recovery, starting bool) {
-	e.health.set(up, recovery, starting)
-}
 
 func (e *Exporter) updateHealthStateFromServer() {
 	if e.server == nil {
@@ -98,25 +91,6 @@ func (e *Exporter) updateHealthStateFromServer() {
 	up, recovery := e.server.UP, e.server.Recovery
 	e.server.lock.RUnlock()
 	e.health.set(up, recovery, false)
-}
-
-func (e *Exporter) probeAndUpdateHealthState() error {
-	if e.server == nil {
-		e.health.reset()
-		return errors.New("primary server is nil")
-	}
-	return e.health.probe(e.server.ProbeHealth)
-}
-
-func (e *Exporter) startHealthLoop() {
-	if e.server == nil {
-		return
-	}
-	e.health.start(e.server.ProbeHealth)
-}
-
-func (e *Exporter) stopHealthLoop() {
-	e.health.stop()
 }
 
 /* ================ Collection & Lifecycle ================ */
@@ -134,7 +108,7 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 
 // collect requires e.lock. HTTP callers pass their request context.
 func (e *Exporter) collect(ctx context.Context, ch chan<- prometheus.Metric) {
-	if ctx.Err() != nil {
+	if e == nil || e.closed || e.server == nil || ctx.Err() != nil {
 		return
 	}
 	emitIntro := !e.disableIntro && e.metrics != nil
@@ -199,6 +173,9 @@ func (e *Exporter) Reload() error {
 
 	e.lock.Lock()
 	defer e.lock.Unlock()
+	if e.closed {
+		return errors.New("exporter closed")
+	}
 
 	e.sLock.Lock()
 	e.queries = queries
@@ -216,9 +193,21 @@ func (e *Exporter) Reload() error {
 // Close stops background probing, closes all database pools, and waits for any
 // asynchronous peripheral server teardowns to finish.
 func (e *Exporter) Close() {
-	e.stopHealthLoop()
+	e.health.stop()
+
 	e.lock.Lock()
-	for _, srv := range e.allServers() {
+	defer e.lock.Unlock()
+
+	e.sLock.Lock()
+	e.closed = true
+	toClose := e.serversSnapshotLocked()
+	e.servers = nil
+	e.sLock.Unlock()
+
+	if e.server != nil {
+		toClose = append(toClose, e.server)
+	}
+	for _, srv := range toClose {
 		if srv == nil {
 			continue
 		}
@@ -226,7 +215,8 @@ func (e *Exporter) Close() {
 			logErrorf("fail closing server %s: %s", srv.Name(), err.Error())
 		}
 	}
-	e.lock.Unlock()
+	// Safe under e.lock: closed==true blocks new closingWG.Add calls, and async
+	// closers only touch detached servers (never e.lock or e.sLock).
 	e.closingWG.Wait()
 	logInfof("pg exporter closed")
 }
@@ -246,7 +236,7 @@ func (e *Exporter) setupInternalMetrics() {
 /* ================ Auto-Discovery ================ */
 
 // OnDatabaseChange spawns or tears down peripheral database Servers when the
-// primary cluster's database list changes.
+// primary cluster's database list changes. Called without primary Server.lock held.
 func (e *Exporter) OnDatabaseChange(change map[string]bool) {
 	names := make([]string, 0, len(change))
 	for dbname := range change {
@@ -254,13 +244,18 @@ func (e *Exporter) OnDatabaseChange(change map[string]bool) {
 	}
 	slices.Sort(names)
 
+	var primaryDB string
+	if e.server != nil {
+		primaryDB = e.server.databaseName()
+	}
+
 	for _, dbname := range names {
 		add := change[dbname]
 		verb := "del"
 		if add {
 			verb = "add"
 		}
-		if e.server != nil && dbname == e.server.Database {
+		if primaryDB != "" && dbname == primaryDB {
 			continue
 		}
 		if e.excludeDatabase[dbname] {
@@ -289,6 +284,10 @@ func (e *Exporter) CreateServer(dbname string) {
 	logInfof("spawn new server for database %s : %s", dbname, ShadowPGURL(newDSN))
 
 	e.sLock.Lock()
+	if e.closed {
+		e.sLock.Unlock()
+		return
+	}
 	if e.servers == nil {
 		e.servers = make(map[string]*Server)
 	}
@@ -305,6 +304,9 @@ func (e *Exporter) CreateServer(dbname string) {
 
 	old := e.servers[dbname]
 	e.servers[dbname] = newServer
+	if old != nil {
+		e.closingWG.Add(1)
+	}
 	logInfof("database %s is installed due to auto-discovery", dbname)
 	e.sLock.Unlock()
 
@@ -316,9 +318,16 @@ func (e *Exporter) CreateServer(dbname string) {
 // RemoveServer unregisters and asynchronously closes a dropped database Server.
 func (e *Exporter) RemoveServer(dbname string) {
 	e.sLock.Lock()
+	if e.closed {
+		e.sLock.Unlock()
+		return
+	}
 	srv, ok := e.servers[dbname]
 	if ok {
 		delete(e.servers, dbname)
+		if srv != nil {
+			e.closingWG.Add(1)
+		}
 	}
 	e.sLock.Unlock()
 
@@ -328,8 +337,8 @@ func (e *Exporter) RemoveServer(dbname string) {
 	logWarnf("database %s is removed due to auto-discovery", dbname)
 }
 
+// closeServerAsync assumes the caller has already called e.closingWG.Add(1) under sLock.
 func (e *Exporter) closeServerAsync(dbname string, srv *Server, action string) {
-	e.closingWG.Add(1)
 	go func() {
 		defer e.closingWG.Done()
 		srv.lock.Lock()
@@ -340,11 +349,7 @@ func (e *Exporter) closeServerAsync(dbname string, srv *Server, action string) {
 	}()
 }
 
-// IterateServer returns a snapshot slice of peripheral auto-discovered servers
-// ordered deterministically by database name.
-func (e *Exporter) IterateServer() []*Server {
-	e.sLock.RLock()
-	defer e.sLock.RUnlock()
+func (e *Exporter) serversSnapshotLocked() []*Server {
 	if len(e.servers) == 0 {
 		return nil
 	}
@@ -359,6 +364,14 @@ func (e *Exporter) IterateServer() []*Server {
 		res = append(res, e.servers[dbname])
 	}
 	return res
+}
+
+// IterateServer returns a snapshot slice of peripheral auto-discovered servers
+// ordered deterministically by database name.
+func (e *Exporter) IterateServer() []*Server {
+	e.sLock.RLock()
+	defer e.sLock.RUnlock()
+	return e.serversSnapshotLocked()
 }
 
 func (e *Exporter) allServers() []*Server {
@@ -395,7 +408,7 @@ func newExporterWithServerFactory(dsn string, serverFactory func(string, ...Serv
 		e.queries = queries
 	}
 	if e.configReader != nil {
-		queries, err := LoadConfigReader(e.configReader)
+		queries, err := loadConfigReader(e.configReader)
 		if err != nil {
 			return nil, err
 		}
@@ -438,7 +451,7 @@ func newExporterWithServerFactory(dsn string, serverFactory func(string, ...Serv
 	e.pgbouncerMode = e.server.PgbouncerMode
 	e.setupInternalMetrics()
 	e.updateHealthStateFromServer()
-	e.startHealthLoop()
+	e.health.start(e.server.probeHealthContext)
 	return e, nil
 }
 

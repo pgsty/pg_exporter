@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"strconv"
@@ -110,16 +109,16 @@ func parseCLIArgs(args []string, usageWriter io.Writer) (cfg *cliConfig, exitCod
 	normalized := normalizeKingpinBoolEqualsArgs(args, app.Model())
 	if _, parseErr := app.Parse(normalized); parseErr != nil {
 		if usageWriter != nil {
-			_, _ = fmt.Fprintf(usageWriter, "pg_exporter: error: %s, try --help\n", parseErr.Error())
+			app.Errorf("%s, try --help", parseErr.Error())
 		}
 		return nil, 1, false, parseErr
 	}
 	return cfg, 0, false, nil
 }
 
-// resolveCLI resolves target URL and config path using injected environment and filesystem access.
-func (c *cliConfig) resolve(getenv func(string) string, readFile func(string) ([]byte, error), stat func(string) (os.FileInfo, error)) error {
-	resolvedURL, err := resolvePGURL(c.pgURL, getenv, readFile)
+// resolve resolves target URL and config path using injected environment and filesystem access.
+func (c *cliConfig) resolve(getenv func(string) string, stat func(string) (os.FileInfo, error)) error {
+	resolvedURL, err := resolvePGURL(c.pgURL, getenv)
 	if err != nil {
 		return err
 	}

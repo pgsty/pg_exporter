@@ -11,7 +11,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +71,7 @@ type Server struct {
 	// hooks
 	beforeScrape     func(context.Context, *Server) error
 	onDatabaseChange func(change map[string]bool)
+	pendingDBChanges map[string]bool
 
 	// target metadata gathered by precheck
 	UP         bool
@@ -112,6 +112,24 @@ func (s *Server) GetConnectTimeout() time.Duration {
 		return 100 * time.Millisecond
 	}
 	return time.Duration(s.ConnectTimeout) * time.Millisecond
+}
+
+func (s *Server) databaseName() string {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.Database
+}
+
+func (s *Server) collectorScrapeParams() (scrapeBegin time.Time, disableCache bool, datname string) {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.scrapeBegin, s.DisableCache, s.Database
+}
+
+func (s *Server) takePendingDBChangesLocked() (map[string]bool, func(map[string]bool)) {
+	changes := s.pendingDBChanges
+	s.pendingDBChanges = nil
+	return changes, s.onDatabaseChange
 }
 
 func (s *Server) nameLocked() string {
@@ -162,10 +180,17 @@ func (s *Server) Close() error {
 }
 
 // Check establishes the pool and runs the precheck hook under the scrape lock.
+// Any database-discovery callbacks run after releasing s.lock so the documented
+// Exporter -> Server lock hierarchy is never inverted.
 func (s *Server) Check() error {
 	s.lock.Lock()
-	defer s.lock.Unlock()
-	return s.beforeScrape(context.Background(), s)
+	err := s.beforeScrape(context.Background(), s)
+	changes, cb := s.takePendingDBChangesLocked()
+	s.lock.Unlock()
+	if len(changes) > 0 && cb != nil {
+		cb(changes)
+	}
+	return err
 }
 
 // ResetQueries replaces the server's query map and forces re-planning on the next scrape.
@@ -182,12 +207,16 @@ func (s *Server) ResetQueries(queries map[string]*Query) {
 // the scrape lock. It reports whether the database is reachable, in recovery, or
 // starting up (SQLSTATE 57P03).
 func (s *Server) ProbeHealth() (up, recovery, starting bool, err error) {
+	return s.probeHealthContext(context.Background())
+}
+
+func (s *Server) probeHealthContext(parent context.Context) (up, recovery, starting bool, err error) {
 	db := s.currentDB()
 	if db == nil {
 		return false, false, false, errors.New("database connection is not initialized")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), s.GetConnectTimeout())
+	ctx, cancel := context.WithTimeout(parent, s.GetConnectTimeout())
 	defer cancel()
 
 	if s.PgbouncerMode {
@@ -212,6 +241,16 @@ func isPostgresStartupError(err error) bool {
 	return errors.As(err, &pgErr) && string(pgErr.Code) == pgSQLStateCannotConnectNow
 }
 
+func (s *Server) poolCapacity() int {
+	if s.Forked {
+		return 1
+	}
+	if s.PgbouncerMode {
+		return 2 // one serial scrape and one independent health probe
+	}
+	return 3
+}
+
 // initDB initializes the sql.DB pool lazily under dbMu. sql.OpenDB does not dial immediately.
 func (s *Server) initDB() error {
 	s.dbMu.Lock()
@@ -224,12 +263,7 @@ func (s *Server) initDB() error {
 		return err
 	}
 	var connector driver.Connector = base
-	s.MaxConn = 3
-	if s.Forked {
-		s.MaxConn = 1
-	} else if s.PgbouncerMode {
-		s.MaxConn = 2 // one serial scrape and one independent health probe
-	}
+	maxConn := s.poolCapacity()
 	if s.PgbouncerMode {
 		connector = pq.ConnectorWithNoticeHandler(base, func(notice *pq.Error) {
 			s.noticeMu.Lock()
@@ -238,8 +272,8 @@ func (s *Server) initDB() error {
 		})
 	}
 	db := sql.OpenDB(connector)
-	db.SetMaxIdleConns(s.MaxConn)
-	db.SetMaxOpenConns(s.MaxConn)
+	db.SetMaxIdleConns(maxConn)
+	db.SetMaxOpenConns(maxConn)
 	db.SetConnMaxLifetime(connMaxLifeTime)
 	s.db = db
 	return nil
@@ -405,7 +439,7 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	}
 	if len(changes) > 0 && s.onDatabaseChange != nil {
 		logDebugf("server [%s] auto discovery database list change : %v", s.nameLocked(), changes)
-		s.onDatabaseChange(changes)
+		s.pendingDBChanges = changes
 	}
 	s.Databases = newDBList
 	return nil
@@ -431,6 +465,9 @@ func (s *Server) planLocked(queries ...*Query) {
 	if len(queries) > 0 {
 		newQueries := make(map[string]*Query, len(queries))
 		for _, q := range queries {
+			if q == nil {
+				continue
+			}
 			key := q.Branch
 			if key == "" {
 				key = q.Name
@@ -443,6 +480,9 @@ func (s *Server) planLocked(queries ...*Query) {
 	instances := make([]*Collector, 0)
 	var installedNames, discardedNames []string
 	for name, query := range s.queries {
+		if query == nil {
+			continue
+		}
 		if ok, reason := s.compatibleLocked(query); ok {
 			instances = append(instances, NewCollector(query, s))
 			installedNames = append(installedNames, query.Branch)
@@ -452,11 +492,8 @@ func (s *Server) planLocked(queries ...*Query) {
 		}
 	}
 
-	sort.Slice(instances, func(i, j int) bool {
-		if instances[i].Priority != instances[j].Priority {
-			return instances[i].Priority < instances[j].Priority
-		}
-		return instances[i].Branch < instances[j].Branch
+	slices.SortFunc(instances, func(a, b *Collector) int {
+		return compareQueryOrder(a.Query, b.Query)
 	})
 	slices.Sort(installedNames)
 	slices.Sort(discardedNames)
@@ -636,7 +673,6 @@ func (s *Server) Collect(ch chan<- prometheus.Metric) {
 
 func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 	s.lock.Lock()
-	defer s.lock.Unlock()
 	s.scrapeBegin = time.Now()
 	wasUP := s.UP
 
@@ -662,6 +698,12 @@ func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 	} else {
 		s.UP = true
 		logDebugf("server [%s] scraped in %v", s.nameLocked(), s.scrapeDone.Sub(s.scrapeBegin).Seconds())
+	}
+	changes, cb := s.takePendingDBChangesLocked()
+	s.lock.Unlock()
+
+	if len(changes) > 0 && cb != nil {
+		cb(changes)
 	}
 }
 
@@ -705,7 +747,10 @@ func (s *Server) collectQueries(ctx context.Context, ch chan<- prometheus.Metric
 }
 
 func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- prometheus.Metric) error {
-	out := query.collect(ctx, ch)
+	out := query.collectWithParams(ctx, ch, s.scrapeBegin, s.DisableCache, s.Database)
+	if !out.executed {
+		return out.err
+	}
 	if s.queryStats == nil {
 		s.queryStats = make(map[string]*queryStat)
 	}
@@ -763,6 +808,7 @@ func NewServer(dsn string, opts ...ServerOpt) *Server {
 	} else {
 		s.beforeScrape = postgresPrecheck
 	}
+	s.MaxConn = s.poolCapacity()
 	return s
 }
 

@@ -3,15 +3,31 @@ package exporter
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
+	"sync/atomic"
 )
 
-// Logger is the package logger configured from CLI flags.
-var Logger = slog.Default()
+var pkgLogger atomic.Pointer[slog.Logger]
 
-func configureLogger(levelStr, formatStr string) *slog.Logger {
+// SetLogger replaces the package logger atomically. Passing nil reverts to slog.Default().
+func SetLogger(l *slog.Logger) {
+	pkgLogger.Store(l)
+}
+
+func currentLogger() *slog.Logger {
+	if l := pkgLogger.Load(); l != nil {
+		return l
+	}
+	return slog.Default()
+}
+
+func configureLogger(levelStr, formatStr string, w io.Writer) *slog.Logger {
+	if w == nil {
+		w = os.Stderr
+	}
 	var level slog.Level
 	switch strings.ToLower(levelStr) {
 	case "debug":
@@ -26,20 +42,13 @@ func configureLogger(levelStr, formatStr string) *slog.Logger {
 
 	opts := &slog.HandlerOptions{Level: level}
 	if strings.EqualFold(formatStr, "json") {
-		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+		return slog.New(slog.NewJSONHandler(w, opts))
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, opts))
-}
-
-func loggerOrDefault() *slog.Logger {
-	if Logger != nil {
-		return Logger
-	}
-	return slog.Default()
+	return slog.New(slog.NewTextHandler(w, opts))
 }
 
 func logf(level slog.Level, format string, args ...any) {
-	l := loggerOrDefault()
+	l := currentLogger()
 	if !l.Enabled(context.Background(), level) {
 		return
 	}

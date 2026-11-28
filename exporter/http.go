@@ -63,6 +63,10 @@ func scrapeBudget(r *http.Request) time.Duration {
 func newMetricsHandler(e *Exporter, extra prometheus.Gatherer) http.Handler {
 	inFlight := make(chan struct{}, 2)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if e == nil {
+			http.Error(w, "exporter unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		ctx, cancel := context.WithTimeout(r.Context(), scrapeBudget(r))
 		defer cancel()
 		select {
@@ -90,6 +94,9 @@ func gatherMetrics(ctx context.Context, e *Exporter, extra prometheus.Gatherer) 
 	defer e.lock.Unlock() // release before encoding or network writes
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(requestCollector{Exporter: e, ctx: ctx})
+	if extra == nil {
+		return registry.Gather()
+	}
 	return (prometheus.Gatherers{extra, registry}).Gather()
 }
 
@@ -175,30 +182,38 @@ func (e *Exporter) StatFunc(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(e.Stat()))
 }
 
-// writeHealth reads the atomic health snapshot once via healthMonitor and writes
-// both HTTP status code and body derived from that single observation.
-func (e *Exporter) writeHealth(w http.ResponseWriter, req healthRequirement) {
+// writeHealth reads the atomic health snapshot once and derives both HTTP
+// status code and plain-text body from that single observation.
+func (e *Exporter) writeHealth(w http.ResponseWriter, requireState healthState) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	if e == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, healthStatusUnknown.String())
 		return
 	}
-	code, status := e.health.evaluate(req)
+	state := e.health.state()
+	code := http.StatusServiceUnavailable
+	if state == healthStatusPrimary || state == healthStatusReplica {
+		if requireState == healthStatusUnknown || state == requireState {
+			code = http.StatusOK
+		} else {
+			code = http.StatusNotFound
+		}
+	}
 	w.WriteHeader(code)
-	_, _ = io.WriteString(w, status)
+	_, _ = io.WriteString(w, state.String())
 }
 
 func (e *Exporter) UpCheckFunc(w http.ResponseWriter, _ *http.Request) {
-	e.writeHealth(w, healthRequireAnyUp)
+	e.writeHealth(w, healthStatusUnknown)
 }
 
 func (e *Exporter) PrimaryCheckFunc(w http.ResponseWriter, _ *http.Request) {
-	e.writeHealth(w, healthRequirePrimary)
+	e.writeHealth(w, healthStatusPrimary)
 }
 
 func (e *Exporter) ReplicaCheckFunc(w http.ResponseWriter, _ *http.Request) {
-	e.writeHealth(w, healthRequireReplica)
+	e.writeHealth(w, healthStatusReplica)
 }
 
 func (e *Exporter) ReloadFunc(w http.ResponseWriter, r *http.Request) {

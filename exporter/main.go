@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"sort"
+	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/exporter-toolkit/web"
@@ -69,12 +69,7 @@ func renderDryRun(configPath string, w io.Writer) error {
 	for _, query := range configs {
 		queries = append(queries, query)
 	}
-	sort.Slice(queries, func(i, j int) bool {
-		if queries[i].Priority != queries[j].Priority {
-			return queries[i].Priority < queries[j].Priority
-		}
-		return queries[i].Branch < queries[j].Branch
-	})
+	slices.SortFunc(queries, compareQueryOrder)
 	for _, query := range queries {
 		if _, err := fmt.Fprintln(w, query.Explain()); err != nil {
 			return err
@@ -91,11 +86,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitCode
 	}
 
-	Logger = configureLogger(cfg.logLevel, cfg.logFormat)
+	logger := configureLogger(cfg.logLevel, cfg.logFormat, stderr)
+	SetLogger(logger)
 	logDebugf("init pg_exporter, configPath=%v constLabels=%v disableCache=%v autoDiscovery=%v excludeDatabase=%v includeDatabase=%v connectTimeout=%vms webConfig=%v metricPath=%v",
 		cfg.configPath, cfg.constLabels, cfg.disableCache, cfg.autoDiscovery, cfg.excludeDatabase, cfg.includeDatabase, cfg.connectTimeout, *cfg.webConfig.WebListenAddresses, cfg.metricPath)
 
-	if err := cfg.resolve(os.Getenv, os.ReadFile, os.Stat); err != nil {
+	if err := cfg.resolve(os.Getenv, os.Stat); err != nil {
 		logErrorf("%s", err.Error())
 		return 1
 	}
@@ -136,12 +132,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	sigs := make(chan os.Signal, 1)
+	sigDone := make(chan struct{})
 	signal.Notify(sigs, reloadSignals...)
-	defer func() {
-		signal.Stop(sigs)
-		close(sigs)
-	}()
 	go func() {
+		defer close(sigDone)
 		for sig := range sigs {
 			logInfof("%v received, reloading", sig)
 			if err := exp.Reload(); err != nil {
@@ -149,11 +143,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}()
+	defer func() {
+		signal.Stop(sigs)
+		close(sigs)
+		<-sigDone
+	}()
 
 	srv := newHTTPServer(exp, cfg.metricPath, prometheus.DefaultRegisterer, prometheus.DefaultGatherer)
 	logInfof("pg_exporter for %s start, listen on %s%s", ShadowPGURL(cfg.pgURL), listenAddr, cfg.metricPath)
 
-	if err := web.ListenAndServe(srv, cfg.webConfig, Logger); err != nil {
+	if err := web.ListenAndServe(srv, cfg.webConfig, logger); err != nil {
 		logErrorf("http server failed: %s", err.Error())
 		return 1
 	}

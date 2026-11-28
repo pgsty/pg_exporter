@@ -1,8 +1,12 @@
 package exporter
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestConfigureLoggerAndNilFallback(t *testing.T) {
+	var buf bytes.Buffer
 	for _, tc := range []struct{ level, format string }{
 		{"debug", "json"},
 		{"info", "logfmt"},
@@ -11,14 +15,14 @@ func TestConfigureLoggerAndNilFallback(t *testing.T) {
 		{"bad-level", "logfmt"},
 		{"info", "unknown-format"},
 	} {
-		if l := configureLogger(tc.level, tc.format); l == nil {
+		if l := configureLogger(tc.level, tc.format, &buf); l == nil {
 			t.Fatalf("configureLogger(%q, %q) returned nil", tc.level, tc.format)
 		}
 	}
 
-	origin := Logger
-	Logger = nil
-	t.Cleanup(func() { Logger = origin })
+	origin := currentLogger()
+	SetLogger(nil)
+	t.Cleanup(func() { SetLogger(origin) })
 
 	logDebugf("debug %d", 1)
 	logInfof("info %d", 1)

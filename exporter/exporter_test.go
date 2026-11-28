@@ -73,7 +73,7 @@ func TestHealthHandlersPassiveAndAtomicSnapshot(t *testing.T) {
 	s.beforeScrape = func(_ context.Context, s *Server) error { checkCount.Add(1); return nil }
 
 	e := &Exporter{server: s}
-	e.updateHealthState(true, false)
+	e.health.set(true, false, false)
 	w := httptest.NewRecorder()
 	e.UpCheckFunc(w, httptest.NewRequest(http.MethodGet, "/up", nil))
 	if w.Code != http.StatusOK || checkCount.Load() != 0 {
@@ -92,10 +92,10 @@ func TestHealthHandlersPassiveAndAtomicSnapshot(t *testing.T) {
 				return
 			default:
 			}
-			e.updateHealthState(true, true)
-			e.updateHealthState(false, false)
-			e.updateHealthState(true, false)
-			e.updateHealthStateWithStartup(false, false, true)
+			e.health.set(true, true, false)
+			e.health.set(false, false, false)
+			e.health.set(true, false, false)
+			e.health.set(false, false, true)
 			runtime.Gosched()
 		}
 	}()
@@ -137,19 +137,19 @@ func TestHealthStateHelpers(t *testing.T) {
 	}
 
 	e := &Exporter{}
-	e.updateHealthStateWithStartup(false, false, true)
+	e.health.set(false, false, true)
 	if e.Up() || e.Recovery() || e.Status() != "starting" {
 		t.Fatalf("startup state: up=%v rec=%v status=%s", e.Up(), e.Recovery(), e.Status())
 	}
-	e.updateHealthStateWithStartup(false, false, false)
+	e.health.set(false, false, false)
 	if e.Status() != "down" {
 		t.Fatalf("down status = %s", e.Status())
 	}
-	e.updateHealthStateWithStartup(true, true, false)
+	e.health.set(true, true, false)
 	if !e.Up() || !e.Recovery() || e.Status() != "replica" {
 		t.Fatalf("replica state: status=%s", e.Status())
 	}
-	e.updateHealthStateWithStartup(true, false, false)
+	e.health.set(true, false, false)
 	if !e.Up() || e.Recovery() || e.Status() != "primary" {
 		t.Fatalf("primary state: status=%s", e.Status())
 	}
@@ -170,7 +170,7 @@ func TestReloadUpdatesQueriesInPlaceAndNoDeadlock(t *testing.T) {
 	}
 
 	e := &Exporter{configPath: cfgPath, server: s, servers: map[string]*Server{}, queries: s.queries}
-	e.updateHealthState(true, false)
+	e.health.set(true, false, false)
 
 	// HTTP /reload works end-to-end.
 	w := httptest.NewRecorder()
@@ -450,6 +450,51 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 		}
 		if bad.Explain() != "" || bad.Stat() != "" {
 			t.Fatalf("nil-server Explain/Stat should return empty string")
+		}
+	})
+
+	t.Run("Close blocks post-close scrapes and discovery without WaitGroup race", func(t *testing.T) {
+		var scrapeCalls atomic.Int32
+		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
+		primary.beforeScrape = func(_ context.Context, srv *Server) error {
+			scrapeCalls.Add(1)
+			srv.UP, srv.Version = true, 160000
+			return nil
+		}
+		primary.Planned = true
+		primary.ResetStats()
+
+		e := &Exporter{
+			dsn:     "postgresql://u:p@localhost:5432/postgres?sslmode=disable",
+			server:  primary,
+			servers: map[string]*Server{},
+			queries: map[string]*Query{"q": makeGaugeQuery("q", 1)},
+		}
+		e.setupInternalMetrics()
+
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 20 {
+					e.CreateServer("app1")
+					e.RemoveServer("app1")
+					e.Collect(make(chan prometheus.Metric, 32))
+				}
+			}()
+		}
+		e.Close()
+		wg.Wait()
+
+		before := scrapeCalls.Load()
+		e.Collect(make(chan prometheus.Metric, 32))
+		if scrapeCalls.Load() != before {
+			t.Fatalf("Collect ran after Close(): before=%d after=%d", before, scrapeCalls.Load())
+		}
+		e.CreateServer("after_close")
+		if len(e.IterateServer()) != 0 {
+			t.Fatalf("CreateServer installed server after Close()")
 		}
 	})
 }

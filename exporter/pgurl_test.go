@@ -81,36 +81,36 @@ func TestResolvePGURLPriorityAndErrors(t *testing.T) {
 	}
 	getenv := func(k string) string { return env[k] }
 
-	if got, err := retrieveRawPGURL("postgresql://cli-user:cli-pass@localhost:5432/clidb", getenv, os.ReadFile); err != nil || got != "postgresql://cli-user:cli-pass@localhost:5432/clidb" {
+	if got, err := retrieveRawPGURL("postgresql://cli-user:cli-pass@localhost:5432/clidb", getenv); err != nil || got != "postgresql://cli-user:cli-pass@localhost:5432/clidb" {
 		t.Fatalf("CLI precedence failed: got=%q err=%v", got, err)
 	}
-	if got, err := retrieveRawPGURL("", getenv, os.ReadFile); err != nil || got != env["PG_EXPORTER_URL"] {
+	if got, err := retrieveRawPGURL("", getenv); err != nil || got != env["PG_EXPORTER_URL"] {
 		t.Fatalf("PG_EXPORTER_URL precedence failed: got=%q err=%v", got, err)
 	}
 
 	delete(env, "PG_EXPORTER_URL")
-	if got, err := retrieveRawPGURL("", getenv, os.ReadFile); err != nil || got != env["PGURL"] {
+	if got, err := retrieveRawPGURL("", getenv); err != nil || got != env["PGURL"] {
 		t.Fatalf("PGURL fallback failed: got=%q err=%v", got, err)
 	}
 
 	delete(env, "PGURL")
 	env["PG_EXPORTER_URL_FILE"] = file
-	if got, err := resolvePGURL("", getenv, os.ReadFile); err != nil || got != fileURL+"?sslmode=disable" {
+	if got, err := resolvePGURL("", getenv); err != nil || got != fileURL+"?sslmode=disable" {
 		t.Fatalf("file fallback failed: got=%q err=%v", got, err)
 	}
 
 	env["PG_EXPORTER_URL_FILE"] = emptyFile
-	if got, err := resolvePGURL("", getenv, os.ReadFile); err == nil {
+	if got, err := resolvePGURL("", getenv); err == nil {
 		t.Fatalf("empty URL file must fail, got %q", got)
 	}
 
 	env["PG_EXPORTER_URL_FILE"] = filepath.Join(t.TempDir(), "missing.txt")
-	if got, err := resolvePGURL("", getenv, os.ReadFile); err == nil {
+	if got, err := resolvePGURL("", getenv); err == nil {
 		t.Fatalf("missing URL file must fail, got %q", got)
 	}
 
 	delete(env, "PG_EXPORTER_URL_FILE")
-	if got, err := resolvePGURL("", getenv, os.ReadFile); err != nil || got != defaultPGURL {
+	if got, err := resolvePGURL("", getenv); err != nil || got != defaultPGURL {
 		t.Fatalf("default fallback failed: got=%q err=%v", got, err)
 	}
 }
@@ -147,9 +147,9 @@ func TestDatabaseURLMatchesDriver(t *testing.T) {
 
 func TestProcessPGURLRejectsMalformedInput(t *testing.T) {
 	var logs bytes.Buffer
-	originalLogger := Logger
-	Logger = slog.New(slog.NewTextHandler(&logs, nil))
-	t.Cleanup(func() { Logger = originalLogger })
+	originalLogger := currentLogger()
+	SetLogger(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { SetLogger(originalLogger) })
 	for _, input := range []string{
 		"postgres://monitor:secret@localhost:bad/postgres",
 		"postgres://monitor:secret@localhost/db?sslmode=verify-full%zz",

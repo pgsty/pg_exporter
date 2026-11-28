@@ -53,7 +53,7 @@ func TestArchNoUnexpectedPackageGlobals(t *testing.T) {
 			"GoVersion": true, "GOOS": true, "GOARCH": true,
 		},
 		"log.go": {
-			"Logger": true,
+			"pkgLogger": true,
 		},
 		"schema.go": {
 			"ColumnUsage": true, "queryTemplate": true,
@@ -95,39 +95,45 @@ func TestArchNoUnexpectedPackageGlobals(t *testing.T) {
 	}
 }
 
-// TestArchSingleProcessExitAndNoGlobalKingpin enforces that process termination
-// occurs solely in Run() and kingpin global command-line state is never used.
+// TestArchSingleProcessExitAndNoGlobalKingpin walks every production AST (both
+// function bodies and package-level initializers) to enforce that process
+// termination occurs solely in Run() and global kingpin APIs are never used.
 func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
+	forbiddenKingpin := map[string]bool{
+		"CommandLine": true, "MustParse": true, "Parse": true,
+		"Flag": true, "Arg": true, "Command": true,
+		"Version": true, "HelpFlag": true,
+	}
+
 	for _, pf := range parseProductionExporterFiles(t) {
-		for _, decl := range pf.file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
-			}
-			if fn.Name.Name == "logFatalf" {
-				t.Errorf("%s: logFatalf is forbidden; return errors to Run() instead", pf.name)
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
+		var curFunc string
+		ast.Inspect(pf.file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.FuncDecl:
+				curFunc = node.Name.Name
+				if curFunc == "logFatalf" {
+					t.Errorf("%s: logFatalf is forbidden; return errors to Run() instead", pf.name)
+				}
+			case *ast.SelectorExpr:
+				pkg, ok := node.X.(*ast.Ident)
 				if !ok {
 					return true
 				}
-				pkg, ok := sel.X.(*ast.Ident)
-				if !ok {
-					return true
-				}
-				pos := pf.fset.Position(sel.Pos())
-				if pkg.Name == "os" && sel.Sel.Name == "Exit" {
-					if pf.name != "main.go" || fn.Name.Name != "Run" {
-						t.Errorf("%s:%d: os.Exit in %s is forbidden; only Run() may terminate the process", pf.name, pos.Line, fn.Name.Name)
+				pos := pf.fset.Position(node.Pos())
+				if pkg.Name == "os" && node.Sel.Name == "Exit" {
+					if pf.name != "main.go" || curFunc != "Run" {
+						t.Errorf("%s:%d: os.Exit in %s is forbidden; only Run() may terminate the process", pf.name, pos.Line, curFunc)
 					}
 				}
-				if pkg.Name == "kingpin" && (sel.Sel.Name == "CommandLine" || sel.Sel.Name == "MustParse" || sel.Sel.Name == "Flag") {
-					t.Errorf("%s:%d: global kingpin.%s is forbidden; build a fresh kingpin.New instance in cli.go", pf.name, pos.Line, sel.Sel.Name)
+				if pkg.Name == "log" && strings.HasPrefix(node.Sel.Name, "Fatal") {
+					t.Errorf("%s:%d: log.%s is forbidden; return errors to Run() instead", pf.name, pos.Line, node.Sel.Name)
 				}
-				return true
-			})
-		}
+				if pkg.Name == "kingpin" && forbiddenKingpin[node.Sel.Name] {
+					t.Errorf("%s:%d: global kingpin.%s is forbidden; build a fresh kingpin.New instance in cli.go", pf.name, pos.Line, node.Sel.Name)
+				}
+			}
+			return true
+		})
 	}
 }
 
@@ -151,10 +157,11 @@ func TestArchSQLPoolEncapsulation(t *testing.T) {
 }
 
 // TestArchContextBackgroundBoundaries ensures context.Background() only appears
-// at approved non-request interface boundaries so scrape budgets cannot be dropped.
+// at approved non-request boundaries and forbids context.TODO() in production code.
 func TestArchContextBackgroundBoundaries(t *testing.T) {
 	allowed := map[string]map[string]bool{
 		"exporter.go":  {"Collect": true, "Lock": true},
+		"health.go":    {"start": true},
 		"server.go":    {"Check": true, "ProbeHealth": true, "Collect": true},
 		"collector.go": {"Collect": true},
 		"log.go":       {"logf": true},
@@ -169,15 +176,18 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 			}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "Background" {
+				if !ok {
 					return true
 				}
 				pkg, ok := sel.X.(*ast.Ident)
 				if !ok || pkg.Name != "context" {
 					return true
 				}
-				if !fileAllowed[fn.Name.Name] {
-					pos := pf.fset.Position(sel.Pos())
+				pos := pf.fset.Position(sel.Pos())
+				if sel.Sel.Name == "TODO" {
+					t.Errorf("%s:%d: context.TODO() is forbidden in production code", pf.name, pos.Line)
+				}
+				if sel.Sel.Name == "Background" && !fileAllowed[fn.Name.Name] {
 					t.Errorf("%s:%d: unexpected context.Background() in %s; propagate caller context", pf.name, pos.Line, fn.Name.Name)
 				}
 				return true

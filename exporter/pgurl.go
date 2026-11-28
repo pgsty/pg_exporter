@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"unicode"
 
@@ -38,7 +39,7 @@ func parsePGURL(input string) (*url.URL, url.Values, error) {
 //  3. Environment PGURL
 //  4. File specified via Environment PG_EXPORTER_URL_FILE
 //  5. Local-first default URL (postgresql:///?sslmode=disable)
-func retrieveRawPGURL(cliURL string, getenv func(string) string, readFile func(string) ([]byte, error)) (string, error) {
+func retrieveRawPGURL(cliURL string, getenv func(string) string) (string, error) {
 	if cliURL != "" {
 		logInfof("retrieve target url %s from command line", ShadowPGURL(cliURL))
 		return cliURL, nil
@@ -52,7 +53,7 @@ func retrieveRawPGURL(cliURL string, getenv func(string) string, readFile func(s
 		return res, nil
 	}
 	if filename := getenv("PG_EXPORTER_URL_FILE"); filename != "" {
-		fileContents, err := readFile(filename)
+		fileContents, err := os.ReadFile(filename)
 		if err != nil {
 			return "", fmt.Errorf("PG_EXPORTER_URL_FILE=%s is specified, fail loading url: %w", filename, err)
 		}
@@ -65,8 +66,8 @@ func retrieveRawPGURL(cliURL string, getenv func(string) string, readFile func(s
 }
 
 // resolvePGURL resolves and normalizes the target PostgreSQL connection URL.
-func resolvePGURL(cliURL string, getenv func(string) string, readFile func(string) ([]byte, error)) (string, error) {
-	raw, err := retrieveRawPGURL(cliURL, getenv, readFile)
+func resolvePGURL(cliURL string, getenv func(string) string) (string, error) {
+	raw, err := retrieveRawPGURL(cliURL, getenv)
 	if err != nil {
 		return "", err
 	}

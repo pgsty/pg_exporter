@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -201,12 +202,11 @@ func isReplicaRoleTag(tag string) bool {
 	return tag == "standby" || tag == "replica" || tag == "slave"
 }
 
-func (q *Query) hasPrimaryRoleTag() bool {
-	return slices.ContainsFunc(q.Tags, isPrimaryRoleTag)
-}
-
-func (q *Query) hasReplicaRoleTag() bool {
-	return slices.ContainsFunc(q.Tags, isReplicaRoleTag)
+func compareQueryOrder(a, b *Query) int {
+	if c := cmp.Compare(a.Priority, b.Priority); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Branch, b.Branch)
 }
 
 // ColumnList returns columns in their declared order.

@@ -34,18 +34,22 @@ func resolveConfigPath(cliPath string, getenv func(string) string, stat func(str
 	return ""
 }
 
-// LoadConfigReader reads, parses, and finalizes YAML query definitions from r.
-func LoadConfigReader(r io.Reader) (map[string]*Query, error) {
+// loadConfigReader reads, parses, and finalizes YAML query definitions from r.
+func loadConfigReader(r io.Reader) (map[string]*Query, error) {
 	b, err := io.ReadAll(r)
 	if err != nil {
-		return nil, fmt.Errorf("fail reading config file: %w", err)
+		return nil, fmt.Errorf("fail reading config: %w", err)
 	}
-	queries, err := ParseConfig(b)
+	return parseAndFinalizeQueries(b, "<reader>")
+}
+
+func parseAndFinalizeQueries(content []byte, source string) (map[string]*Query, error) {
+	queries, err := ParseConfig(content)
 	if err != nil {
-		return nil, fmt.Errorf("fail parsing config file: %w", err)
+		return nil, err
 	}
-	if err := FinalizeQueries(queries, "<reader>"); err != nil {
-		return nil, fmt.Errorf("fail finalizing config: %w", err)
+	if err := FinalizeQueries(queries, source); err != nil {
+		return nil, err
 	}
 	return queries, nil
 }
@@ -277,12 +281,13 @@ func loadConfig(configPath string, activeDirs map[string]bool) (map[string]*Quer
 }
 
 func loadConfigDir(dir string, activeDirs map[string]bool) (map[string]*Query, error) {
-	canonical, err := filepath.EvalSymlinks(dir)
+	absDir, err := filepath.Abs(dir)
 	if err != nil {
-		canonical, err = filepath.Abs(dir)
-		if err != nil {
-			canonical = filepath.Clean(dir)
-		}
+		absDir = filepath.Clean(dir)
+	}
+	canonical, err := filepath.EvalSymlinks(absDir)
+	if err != nil {
+		canonical = absDir
 	}
 	if activeDirs[canonical] {
 		return nil, fmt.Errorf("cyclic config directory symlink detected: %s", dir)
@@ -345,11 +350,8 @@ func loadConfigFile(path, source string) (map[string]*Query, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fail reading config file %s: %w", path, err)
 	}
-	queries, err := ParseConfig(content)
+	queries, err := parseAndFinalizeQueries(content, source)
 	if err != nil {
-		return nil, err
-	}
-	if err := FinalizeQueries(queries, source); err != nil {
 		return nil, err
 	}
 	logDebugf("load %d queries from %s", len(queries), path)

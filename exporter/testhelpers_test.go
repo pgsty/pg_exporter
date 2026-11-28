@@ -14,7 +14,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	Logger = configureLogger("error", "logfmt")
+	SetLogger(configureLogger("error", "logfmt", nil))
 	os.Exit(m.Run())
 }
 

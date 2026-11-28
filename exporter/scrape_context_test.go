@@ -70,15 +70,37 @@ func TestHealthProbeDoesNotWaitForScrape(t *testing.T) {
 	for i, want := range []string{"primary", "replica", "down", "starting", "primary"} {
 		state.Store(int32(i % 4))
 		probed := make(chan struct{})
-		go func() { _ = e.probeAndUpdateHealthState(); close(probed) }()
+		go func() { _ = e.health.probe(context.Background(), e.server.probeHealthContext); close(probed) }()
 		awaitTest(t, probed)
 		if got := e.Status(); got != want {
 			t.Fatalf("status = %s, want %s", got, want)
 		}
 	}
-	e.startHealthLoop()
+	e.health.start(e.server.probeHealthContext)
 	stopped := make(chan struct{})
-	go func() { e.stopHealthLoop(); close(stopped) }()
+	go func() { e.health.stop(); close(stopped) }()
+	awaitTest(t, stopped)
+}
+
+func TestHealthMonitorStopCancelsBlockedProbe(t *testing.T) {
+	entered := make(chan struct{})
+	s := contextTestServer(t, func(ctx context.Context, _ string) (driver.Rows, error) {
+		select {
+		case <-entered:
+		default:
+			close(entered)
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	s.ConnectTimeout = 10000 // 10s timeout must be canceled promptly by stop()
+	e := &Exporter{server: s, disableIntro: true}
+
+	e.health.start(e.server.probeHealthContext)
+	awaitTest(t, entered)
+
+	stopped := make(chan struct{})
+	go func() { e.health.stop(); close(stopped) }()
 	awaitTest(t, stopped)
 }
 
@@ -103,7 +125,7 @@ func TestOldScrapeCannotOverwriteNewHealth(t *testing.T) {
 			done := make(chan struct{})
 			go func() { e.Collect(make(chan prometheus.Metric, 8)); close(done) }()
 			awaitTest(t, entered)
-			_ = e.probeAndUpdateHealthState()
+			_ = e.health.probe(context.Background(), e.server.probeHealthContext)
 			close(release)
 			awaitTest(t, done)
 			if e.Status() != want {
@@ -555,7 +577,7 @@ func TestPgBouncerHealthHasConnectionDuringScrape(t *testing.T) {
 	awaitTest(t, entered)
 	for _, down := range []bool{false, true, false} {
 		unreachable.Store(down)
-		err := exporter.probeAndUpdateHealthState()
+		err := exporter.health.probe(context.Background(), exporter.server.probeHealthContext)
 		if down {
 			if err == nil || exporter.Status() != "down" {
 				t.Fatalf("target failure hidden: %v %s", err, exporter.Status())

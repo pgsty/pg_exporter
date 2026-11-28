@@ -26,6 +26,7 @@ type resolvedMetric struct {
 
 // collectOutcome captures an atomic value snapshot of one Collector.collect pass.
 type collectOutcome struct {
+	executed         bool
 	cacheTTL         float64
 	execDuration     float64
 	metricCount      int
@@ -91,23 +92,34 @@ func (q *Collector) Collect(ch chan<- prometheus.Metric) {
 }
 
 func (q *Collector) collect(ctx context.Context, ch chan<- prometheus.Metric) collectOutcome {
+	var serverScrapeBegin time.Time
+	var disableCache bool
+	var datname string
+	if q.Server != nil {
+		serverScrapeBegin, disableCache, datname = q.Server.collectorScrapeParams()
+	}
+	return q.collectWithParams(ctx, ch, serverScrapeBegin, disableCache, datname)
+}
+
+func (q *Collector) collectWithParams(ctx context.Context, ch chan<- prometheus.Metric, serverScrapeBegin time.Time, disableCache bool, datname string) collectOutcome {
 	q.lock.Lock()
 	defer q.lock.Unlock()
-	if ctx.Err() != nil {
-		return q.outcomeLocked()
+	if err := ctx.Err(); err != nil {
+		return collectOutcome{executed: false, err: err}
 	}
 	q.scrapeBegin = time.Now()
-	if q.cacheExpired() || q.Server.DisableCache {
-		q.executeContext(ctx)
+	clock := q.scrapeClock(serverScrapeBegin)
+	if q.cacheExpired(clock) || disableCache {
+		q.executeContextWithDatname(ctx, datname)
 		q.cacheHit = false
 		q.scrapeDone = time.Now()
 		q.scrapeDuration = q.scrapeDone.Sub(q.scrapeBegin)
-		q.lastScrape = q.scrapeClock()
+		q.lastScrape = clock
 	} else {
 		q.cacheHit = true
 		q.scrapeDone = time.Now()
 	}
-	outcome := q.outcomeLocked()
+	outcome := q.outcomeLocked(clock)
 	for _, metric := range q.result {
 		select {
 		case ch <- metric:
@@ -118,9 +130,10 @@ func (q *Collector) collect(ctx context.Context, ch chan<- prometheus.Metric) co
 	return outcome
 }
 
-func (q *Collector) outcomeLocked() collectOutcome {
+func (q *Collector) outcomeLocked(clock time.Time) collectOutcome {
 	return collectOutcome{
-		cacheTTL:         q.cacheTTL(),
+		executed:         true,
+		cacheTTL:         q.cacheTTL(clock),
 		execDuration:     q.scrapeDuration.Seconds(),
 		metricCount:      len(q.result),
 		cacheHit:         q.cacheHit,
@@ -159,37 +172,45 @@ func (q *Collector) CacheHit() bool {
 	return q.cacheHit
 }
 
-func (q *Collector) scrapeClock() time.Time {
-	if !q.Server.scrapeBegin.IsZero() {
-		return q.Server.scrapeBegin
+func (q *Collector) scrapeClock(serverScrapeBegin time.Time) time.Time {
+	if !serverScrapeBegin.IsZero() {
+		return serverScrapeBegin
 	}
 	return q.scrapeBegin
 }
 
-func (q *Collector) cacheExpired() bool {
+func (q *Collector) cacheExpired(clock time.Time) bool {
 	if q.TTL <= 0 || q.lastScrape.IsZero() {
 		return true
 	}
-	return q.scrapeClock().Sub(q.lastScrape) > time.Duration(q.TTL*float64(time.Second))
+	return clock.Sub(q.lastScrape) > time.Duration(q.TTL*float64(time.Second))
 }
 
-func (q *Collector) cacheTTL() float64 {
+func (q *Collector) cacheTTL(clock time.Time) float64 {
 	if q.TTL <= 0 || q.lastScrape.IsZero() {
 		return 0
 	}
-	return q.TTL - q.scrapeClock().Sub(q.lastScrape).Seconds()
+	return q.TTL - clock.Sub(q.lastScrape).Seconds()
 }
 
 // executePredicateQueries evaluates all predicate queries in order and returns
 // true only if every predicate yields a single boolean true row.
 func (q *Collector) executePredicateQueries(ctx context.Context) bool {
+	datname := ""
+	if q.Server != nil {
+		datname = q.Server.databaseName()
+	}
+	return q.executePredicateQueriesWithDatname(ctx, datname)
+}
+
+func (q *Collector) executePredicateQueriesWithDatname(ctx context.Context, datname string) bool {
 	q.predicateSkip = ""
 	for i, pq := range q.PredicateQueries {
 		name := pq.Name
 		if name == "" {
 			name = strconv.Itoa(i)
 		}
-		prefix := fmt.Sprintf("predicate query [%s] for query [%s] @ server [%s]", name, q.Name, q.Server.Database)
+		prefix := fmt.Sprintf("predicate query [%s] for query [%s] @ server [%s]", name, q.Name, datname)
 
 		if pq.TTL > 0 && len(q.predicateCache) == len(q.PredicateQueries) {
 			entry := q.predicateCache[i]
@@ -265,6 +286,14 @@ func (q *Collector) evalPredicate(ctx context.Context, pq PredicateQuery, prefix
 }
 
 func (q *Collector) executeContext(ctx context.Context) {
+	datname := ""
+	if q.Server != nil {
+		datname = q.Server.databaseName()
+	}
+	q.executeContextWithDatname(ctx, datname)
+}
+
+func (q *Collector) executeContextWithDatname(ctx context.Context, datname string) {
 	// A failed refresh must never publish a partial result or retain a stale snapshot.
 	q.result = nil
 	q.err = nil
@@ -272,17 +301,17 @@ func (q *Collector) executeContext(ctx context.Context) {
 	var pending []prometheus.Metric
 
 	if q.Timeout != 0 {
-		logDebugf("query [%s] @ server [%s] executing begin with time limit: %v", q.Name, q.Server.Database, q.TimeoutDuration())
+		logDebugf("query [%s] @ server [%s] executing begin with time limit: %v", q.Name, datname, q.TimeoutDuration())
 		// A started bounded refresh finishes under its own deadline even if the client leaves,
 		// preventing one departing scraper from caching a failure for every other scraper.
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), q.TimeoutDuration())
 		defer cancel()
 	} else {
-		logDebugf("query [%s] @ server [%s] executing begin", q.Name, q.Server.Database)
+		logDebugf("query [%s] @ server [%s] executing begin", q.Name, datname)
 	}
 
-	if !q.executePredicateQueries(ctx) {
+	if !q.executePredicateQueriesWithDatname(ctx, datname) {
 		return
 	}
 

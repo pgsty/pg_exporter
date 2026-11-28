@@ -161,8 +161,8 @@ first_query:
 }
 
 func TestRunCLIModesAndValidation(t *testing.T) {
-	originLogger := Logger
-	t.Cleanup(func() { Logger = originLogger })
+	originLogger := currentLogger()
+	t.Cleanup(func() { SetLogger(originLogger) })
 
 	cfgPath := filepath.Join(t.TempDir(), "pg_exporter.yml")
 	content := "q_demo:\n  query: SELECT 1 AS value\n  metrics:\n    - value: {usage: GAUGE}\n"

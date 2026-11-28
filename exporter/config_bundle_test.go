@@ -45,8 +45,8 @@ func loadConfigDirForTest(t *testing.T, rel string) map[string]*Query {
 
 func branchesMutuallyExclusive(appl []*Query) bool {
 	return len(appl) == 2 &&
-		((appl[0].hasPrimaryRoleTag() && appl[1].hasReplicaRoleTag()) ||
-			(appl[0].hasReplicaRoleTag() && appl[1].hasPrimaryRoleTag()))
+		((slices.ContainsFunc(appl[0].Tags, isPrimaryRoleTag) && slices.ContainsFunc(appl[1].Tags, isReplicaRoleTag)) ||
+			(slices.ContainsFunc(appl[0].Tags, isReplicaRoleTag) && slices.ContainsFunc(appl[1].Tags, isPrimaryRoleTag)))
 }
 
 func assertConfigVersionCoverage(t *testing.T, relDir string, versions []int, wantPgbouncer, allowRoleSplit bool) {
