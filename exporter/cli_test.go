@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -62,7 +63,32 @@ func TestNormalizeKingpinBoolEqualsArgs_Short(t *testing.T) {
 	}
 }
 
+// cliEnvVars lists every environment variable the CLI reads or clears.
+var cliEnvVars = []string{
+	"PG_EXPORTER_URL", "PG_EXPORTER_URL_FILE", "PGURL", "PG_EXPORTER_CONFIG",
+	"PG_EXPORTER_LABEL", "PG_EXPORTER_TAG", "PG_EXPORTER_DISABLE_CACHE",
+	"PG_EXPORTER_DISABLE_INTRO", "PG_EXPORTER_AUTO_DISCOVERY",
+	"PG_EXPORTER_EXCLUDE_DATABASE", "PG_EXPORTER_INCLUDE_DATABASE",
+	"PG_EXPORTER_NAMESPACE", "PG_EXPORTER_FAIL_FAST", "PG_EXPORTER_CONNECT_TIMEOUT",
+	"PG_EXPORTER_TELEMETRY_PATH",
+	"PGSYSCONFDIR", "PGLOCALEDIR", "PGREALM", "PGSERVICEFILE", "PGSERVICE",
+}
+
+// isolateCLIEnv unsets every CLI-related environment variable for the test,
+// so results do not depend on the developer shell, and restores the original
+// values afterwards (run() clears libpq variables from the process env).
+func isolateCLIEnv(t *testing.T) {
+	t.Helper()
+	for _, name := range cliEnvVars {
+		t.Setenv(name, "")
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+	}
+}
+
 func TestParseCLIArgsDefaultsFlagsAndEnv(t *testing.T) {
+	isolateCLIEnv(t)
 	t.Setenv("PG_EXPORTER_LABEL", "env=prod")
 	t.Setenv("PG_EXPORTER_TAG", "cluster,primary")
 	t.Setenv("PG_EXPORTER_CONNECT_TIMEOUT", "250")
@@ -124,6 +150,43 @@ func TestParseCLIArgsVersionHelpAndUnknownFlag(t *testing.T) {
 	}
 }
 
+// TestCLIHelpMatchesBaselineGolden pins the --help / -h layout and the parse
+// error prefix to the output of the v1.6.x global kingpin.CommandLine
+// (testdata goldens were captured from a 2571cc3 binary named pg_exporter).
+// kingpinflag registers --web.systemd-socket only on Linux, which also widens
+// the flag column, so Linux has its own golden.
+func TestCLIHelpMatchesBaselineGolden(t *testing.T) {
+	golden := "testdata/cli_help.golden"
+	if runtime.GOOS == "linux" {
+		golden = "testdata/cli_help_linux.golden"
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatalf("read %s: %v", golden, err)
+	}
+	progName := filepath.Base(os.Args[0])
+
+	for _, flag := range []string{"--help", "-h"} {
+		var out bytes.Buffer
+		if _, code, handled, err := parseCLIArgs([]string{flag}, &out); err != nil || !handled || code != 0 {
+			t.Fatalf("%s: code=%d handled=%v err=%v", flag, code, handled, err)
+		}
+		got := strings.Replace(out.String(), "usage: "+progName+" ", "usage: pg_exporter ", 1)
+		if got != string(want) {
+			t.Errorf("%s output drifted from %s:\n--- got ---\n%s\n--- want ---\n%s", flag, golden, got, want)
+		}
+	}
+
+	var errOut bytes.Buffer
+	if _, code, _, err := parseCLIArgs([]string{"--not-a-real-flag"}, &errOut); err == nil || code != 1 {
+		t.Fatalf("unknown flag: code=%d err=%v", code, err)
+	}
+	wantErr := progName + ": error: unknown long flag '--not-a-real-flag', try --help\n"
+	if errOut.String() != wantErr {
+		t.Fatalf("unknown flag error = %q, want %q", errOut.String(), wantErr)
+	}
+}
+
 func TestRenderDryRunDeterministicOrder(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "queries.yml")
 	content := `
@@ -161,6 +224,7 @@ first_query:
 }
 
 func TestRunCLIModesAndValidation(t *testing.T) {
+	isolateCLIEnv(t)
 	originLogger := currentLogger()
 	t.Cleanup(func() { SetLogger(originLogger) })
 
@@ -197,16 +261,16 @@ func TestRunCLIModesAndValidation(t *testing.T) {
 	t.Run("invalid telemetry path returns 1", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"--config=" + cfgPath, "--web.telemetry-path=/up", "--log.level=error"}, &stdout, &stderr)
-		if code != 1 {
-			t.Fatalf("invalid telemetry path code=%d, want 1", code)
+		if code != 1 || !strings.Contains(stderr.String(), "web.telemetry-path") {
+			t.Fatalf("invalid telemetry path code=%d stderr=%q, want 1 with telemetry-path error", code, stderr.String())
 		}
 	})
 
 	t.Run("invalid namespace returns 2 from NewExporter", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"--config=" + cfgPath, "--namespace=bad-ns!", "--log.level=error"}, &stdout, &stderr)
-		if code != 2 {
-			t.Fatalf("invalid namespace code=%d, want 2", code)
+		if code != 2 || !strings.Contains(stderr.String(), "invalid metric namespace") {
+			t.Fatalf("invalid namespace code=%d stderr=%q, want 2 with namespace error", code, stderr.String())
 		}
 	})
 

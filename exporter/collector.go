@@ -193,16 +193,8 @@ func (q *Collector) cacheTTL(clock time.Time) float64 {
 	return q.TTL - clock.Sub(q.lastScrape).Seconds()
 }
 
-// executePredicateQueries evaluates all predicate queries in order and returns
-// true only if every predicate yields a single boolean true row.
-func (q *Collector) executePredicateQueries(ctx context.Context) bool {
-	datname := ""
-	if q.Server != nil {
-		datname = q.Server.databaseName()
-	}
-	return q.executePredicateQueriesWithDatname(ctx, datname)
-}
-
+// executePredicateQueriesWithDatname evaluates all predicate queries in order
+// and returns true only if every predicate yields a single boolean true row.
 func (q *Collector) executePredicateQueriesWithDatname(ctx context.Context, datname string) bool {
 	q.predicateSkip = ""
 	for i, pq := range q.PredicateQueries {
@@ -283,14 +275,6 @@ func (q *Collector) evalPredicate(ctx context.Context, pq PredicateQuery, prefix
 		return false, fmt.Errorf("%s failed closing rows: %w", prefix, err)
 	}
 	return predicatePass.Valid && predicatePass.Bool, nil
-}
-
-func (q *Collector) executeContext(ctx context.Context) {
-	datname := ""
-	if q.Server != nil {
-		datname = q.Server.databaseName()
-	}
-	q.executeContextWithDatname(ctx, datname)
 }
 
 func (q *Collector) executeContextWithDatname(ctx context.Context, datname string) {

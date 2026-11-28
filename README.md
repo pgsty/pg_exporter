@@ -54,7 +54,9 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 - The CLI, HTTP endpoints, bundled collectors, and metric names and labels remain compatible with v1.6.1. Startup and reload continue to follow `.yml` and `.yaml` symlinks to collector directories.
 - SQL collectors resolve result columns once per query execution and log each missing scalar column once.
-- Go callers now reload the owning exporter with `(*Exporter).Reload()` and configure package logging atomically via `SetLogger()`. Code that used the global `PgExporter`, `Logger`, the package-level `Reload`, the embedded `*sql.DB` on `Server`, or the global-flag CLI helpers (`ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, `DryRun`) needs updating.
+- Go callers now reload the owning exporter with `(*Exporter).Reload()` and configure package logging atomically via `SetLogger()`. Code that used the global `PgExporter`, `Logger`, the package-level `Reload`, the embedded `*sql.DB` on `Server`, or the global-flag CLI helpers (`ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, `DryRun`) needs updating. The `--url` / `PG_EXPORTER_URL` / `PGURL` / config-path precedence now lives inside `Run()` with no exported replacement, so embedders pass an explicit DSN and `WithConfig` / `WithConfigReader`.
+- Go-level behavior changes: `(*Exporter).Close()` is terminal (later `Collect` emits nothing, `Reload` returns an error, and `CreateServer` / `RemoveServer` are no-ops), and stopping health probing cancels an in-flight probe without publishing its result. `Server.Plan`, `ResetStats`, `Name`, `Error`, and `Compatible` now take the server lock and wait for an in-flight scrape of that server.
+- Config directories skip, with a warning, any symlink that leads back into a directory already being loaded, instead of recursing through the cycle. Queries with equal priority are planned, printed by `--dry-run`, and shown on `/explain` in branch-name order rather than map order.
 
 ### v1.6.1
 

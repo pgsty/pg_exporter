@@ -3,6 +3,7 @@ package exporter
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -52,10 +53,11 @@ func (c *cliConfig) exporterOpts() []ExporterOpt {
 
 type cliExitSignal int
 
+// newCLIApp builds a fresh kingpin application whose help output matches the
+// historical kingpin.CommandLine layout: program name taken from argv[0], no
+// description, and --version registered after every other flag.
 func newCLIApp(cfg *cliConfig, usageWriter io.Writer) *kingpin.Application {
-	app := kingpin.New("pg_exporter", "Prometheus exporter for PostgreSQL and PgBouncer metrics.")
-	app.Version(versionBanner())
-	app.HelpFlag.Short('h')
+	app := kingpin.New(filepath.Base(os.Args[0]), "")
 	if usageWriter != nil {
 		app.UsageWriter(usageWriter)
 		app.ErrorWriter(usageWriter)
@@ -84,6 +86,9 @@ func newCLIApp(cfg *cliConfig, usageWriter io.Writer) *kingpin.Application {
 
 	app.Flag("log.level", "log level: debug|info|warn|error").Default("info").StringVar(&cfg.logLevel)
 	app.Flag("log.format", "log format: logfmt|json").Default("logfmt").StringVar(&cfg.logFormat)
+
+	app.Version(versionBanner())
+	app.HelpFlag.Short('h')
 	return app
 }
 

@@ -1,0 +1,2 @@
+# CLI help goldens are byte-exact kingpin output (trailing spaces and LF line endings matter).
+exporter/testdata/*.golden -text -whitespace

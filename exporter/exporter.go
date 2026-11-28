@@ -60,6 +60,7 @@ type Exporter struct {
 	tags            []string
 	namespace       string
 	connectTimeout  int
+	serverFactory   func(string, ...ServerOpt) *Server // builds primary and discovered servers; nil means NewServer
 
 	// runtime state (strict lock order: reloadMu -> lock -> sLock -> server.lock)
 	reloadMu    sync.Mutex         // serializes Reload config reads and swaps without blocking scrapes during I/O
@@ -292,7 +293,11 @@ func (e *Exporter) CreateServer(dbname string) {
 		e.servers = make(map[string]*Server)
 	}
 	queries := e.queries
-	newServer := NewServer(
+	factory := e.serverFactory
+	if factory == nil {
+		factory = NewServer
+	}
+	newServer := factory(
 		newDSN,
 		WithQueries(queries),
 		WithConstLabel(e.constLabels),
@@ -391,8 +396,9 @@ func NewExporter(dsn string, opts ...ExporterOpt) (*Exporter, error) {
 
 func newExporterWithServerFactory(dsn string, serverFactory func(string, ...ServerOpt) *Server, opts ...ExporterOpt) (*Exporter, error) {
 	e := &Exporter{
-		dsn:     dsn,
-		servers: make(map[string]*Server),
+		dsn:           dsn,
+		servers:       make(map[string]*Server),
+		serverFactory: serverFactory,
 	}
 	for _, opt := range opts {
 		opt(e)

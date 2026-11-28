@@ -1,0 +1,45 @@
+usage: pg_exporter [<flags>]
+
+
+Flags:
+  -h, --[no-]help            Show context-sensitive help (also try --help-long
+                             and --help-man).
+  -u, --url=URL              postgres target url
+  -c, --config=CONFIG        path to config dir or file
+      --web.listen-address=:9630 ...  
+                             Addresses on which to expose metrics and web
+                             interface. Repeatable for multiple addresses.
+                             Examples: `:9100` or `[::1]:9100` for http,
+                             `vsock://:9100` for vsock
+      --web.config.file=""   Path to configuration file that can
+                             enable TLS or authentication. See:
+                             https://github.com/prometheus/exporter-toolkit/blob/master/docs/web-configuration.md
+  -l, --label=""             constant labels: comma separated list of
+                             label=value pair ($PG_EXPORTER_LABEL)
+  -t, --tag=""               tags,comma separated list of server tag
+                             ($PG_EXPORTER_TAG)
+  -C, --[no-]disable-cache   force not using cache ($PG_EXPORTER_DISABLE_CACHE)
+  -m, --[no-]disable-intro   disable internal/exporter self metrics (only expose
+                             query metrics) ($PG_EXPORTER_DISABLE_INTRO)
+  -a, --[no-]auto-discovery  automatically scrape all database for given server
+                             ($PG_EXPORTER_AUTO_DISCOVERY)
+  -x, --exclude-database="template0,template1,postgres"  
+                             excluded databases when enabling auto-discovery
+                             ($PG_EXPORTER_EXCLUDE_DATABASE)
+  -i, --include-database=""  included databases when enabling auto-discovery
+                             ($PG_EXPORTER_INCLUDE_DATABASE)
+  -n, --namespace=""         prefix of built-in metrics, (pg|pgbouncer) by
+                             default ($PG_EXPORTER_NAMESPACE)
+  -f, --[no-]fail-fast       fail fast instead of waiting during start-up
+                             ($PG_EXPORTER_FAIL_FAST)
+  -T, --connect-timeout=100  connect timeout in ms, 100 by default
+                             ($PG_EXPORTER_CONNECT_TIMEOUT)
+  -P, --web.telemetry-path="/metrics"  
+                             URL path under which to expose metrics.
+                             ($PG_EXPORTER_TELEMETRY_PATH)
+  -D, --[no-]dry-run         dry run and print raw configs
+  -E, --[no-]explain         explain server planned queries
+      --log.level="info"     log level: debug|info|warn|error
+      --log.format="logfmt"  log format: logfmt|json
+      --[no-]version         Show application version.
+

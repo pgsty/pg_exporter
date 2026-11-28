@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,13 +21,31 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+// repoRootDir returns the repository root. go test runs with the package
+// directory as its working directory, so this also holds under -trimpath,
+// where runtime.Caller only reports module-relative paths.
 func repoRootDir(t *testing.T) string {
 	t.Helper()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatalf("resolve repository root: %v", err)
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(thisFile), ".."))
+	return root
+}
+
+// readRepoFileOrSkip reads a repository-level file and skips the test when it
+// is absent, e.g. in distribution builds that only ship the Go sources.
+func readRepoFileOrSkip(t *testing.T, rel string) []byte {
+	t.Helper()
+	path := filepath.Join(repoRootDir(t), filepath.FromSlash(rel))
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("%s not found in this source tree", path)
+	}
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return data
 }
 
 func loadConfigDirForTest(t *testing.T, rel string) map[string]*Query {
@@ -117,6 +135,9 @@ func TestConfigVersionCoverage(t *testing.T) {
 func listSortedYAMLFiles(t *testing.T, dir string, ymlOnly bool) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skipf("config dir not found in this source tree: %s", dir)
+	}
 	if err != nil {
 		t.Fatalf("ReadDir(%s) failed: %v", dir, err)
 	}
@@ -137,8 +158,8 @@ func listSortedYAMLFiles(t *testing.T, dir string, ymlOnly bool) []string {
 func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
 	root := repoRootDir(t)
 	cases := []struct{ name, dir, merged string }{
-		{"current", filepath.Join(root, "config"), filepath.Join(root, "pg_exporter.yml")},
-		{"legacy", filepath.Join(root, "legacy", "config"), filepath.Join(root, "legacy", "pg_exporter.yml")},
+		{"current", filepath.Join(root, "config"), "pg_exporter.yml"},
+		{"legacy", filepath.Join(root, "legacy", "config"), "legacy/pg_exporter.yml"},
 	}
 
 	for _, tc := range cases {
@@ -167,10 +188,7 @@ func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
 				wantBytes = append(wantBytes, content...)
 			}
 
-			mergedContent, err := os.ReadFile(tc.merged)
-			if err != nil {
-				t.Fatalf("ReadFile(%s) failed: %v", tc.merged, err)
-			}
+			mergedContent := readRepoFileOrSkip(t, tc.merged)
 			if !bytes.Equal(mergedContent, wantBytes) {
 				t.Fatalf("%s is not byte-for-byte generated from %s; run make conf", tc.merged, tc.dir)
 			}
@@ -477,11 +495,7 @@ func TestREADMEBundleCountsMatchConfig(t *testing.T) {
 		}
 	}
 
-	readmeBytes, err := os.ReadFile(filepath.Join(root, "README.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	readme := string(readmeBytes)
+	readme := string(readRepoFileOrSkip(t, "README.md"))
 
 	wantSnippets := []string{
 		fmt.Sprintf("**%d distinct metrics** across **%d collector branches** and **%d namespaces**", len(metrics), len(queries), len(namespaces)),

@@ -211,3 +211,22 @@ func awaitTest(t *testing.T, ch <-chan struct{}) {
 		t.Fatal("operation did not complete")
 	}
 }
+
+// executePredicateQueries and executeContext are test-only shorthands that
+// read the owning server's database name under Server.lock's read lock. They
+// must never be called while Server.lock is held for writing (the production
+// scrape path), which is why production code passes datname explicitly.
+func (q *Collector) executePredicateQueries(ctx context.Context) bool {
+	return q.executePredicateQueriesWithDatname(ctx, collectorDatnameForTest(q))
+}
+
+func (q *Collector) executeContext(ctx context.Context) {
+	q.executeContextWithDatname(ctx, collectorDatnameForTest(q))
+}
+
+func collectorDatnameForTest(q *Collector) string {
+	if q.Server == nil {
+		return ""
+	}
+	return q.Server.databaseName()
+}

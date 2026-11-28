@@ -5,24 +5,27 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
 
 type parsedProdFile struct {
-	name string
-	fset *token.FileSet
-	file *ast.File
+	name    string
+	fset    *token.FileSet
+	file    *ast.File
+	imports map[string]string // local package name -> import path
 }
 
+// parseProductionExporterFiles parses the non-test Go files of this package.
+// go test always runs with the package directory as its working directory, so
+// reading "." keeps the guards working under -trimpath.
 func parseProductionExporterFiles(t *testing.T) []parsedProdFile {
 	t.Helper()
-	dir := filepath.Join(repoRootDir(t), "exporter")
-	entries, err := os.ReadDir(dir)
+	entries, err := os.ReadDir(".")
 	if err != nil {
-		t.Fatalf("read exporter dir: %v", err)
+		t.Fatalf("read package dir: %v", err)
 	}
 	var out []parsedProdFile
 	for _, entry := range entries {
@@ -31,16 +34,75 @@ func parseProductionExporterFiles(t *testing.T) []parsedProdFile {
 			continue
 		}
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatalf("parse %s: %v", name, err)
 		}
-		out = append(out, parsedProdFile{name: name, fset: fset, file: file})
+		pf := parsedProdFile{name: name, fset: fset, file: file, imports: map[string]string{}}
+		for _, spec := range file.Imports {
+			importPath, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatalf("%s: bad import path %s: %v", name, spec.Path.Value, err)
+			}
+			local := importLocalName(importPath)
+			if spec.Name != nil {
+				local = spec.Name.Name
+			}
+			if local == "." {
+				t.Errorf("%s: dot import of %q is forbidden; it hides package selectors from the architecture guards", name, importPath)
+				continue
+			}
+			pf.imports[local] = importPath
+		}
+		out = append(out, pf)
 	}
 	if len(out) == 0 {
 		t.Fatal("no production Go files found in exporter/")
 	}
 	return out
+}
+
+// importLocalName returns the default package name for an import path,
+// skipping a trailing major-version element such as /v2.
+func importLocalName(importPath string) string {
+	elems := strings.Split(importPath, "/")
+	last := elems[len(elems)-1]
+	if len(elems) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+		last = elems[len(elems)-2]
+	}
+	return last
+}
+
+// pkgSelector resolves sel as a package-qualified identifier (honoring import
+// aliases) and returns the imported package path and selected name.
+func (pf parsedProdFile) pkgSelector(sel *ast.SelectorExpr) (importPath, name string, ok bool) {
+	ident, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return "", "", false
+	}
+	importPath, ok = pf.imports[ident.Name]
+	return importPath, sel.Sel.Name, ok
+}
+
+// funcKey names a function declaration as Recv.Method or Func.
+func funcKey(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return fn.Name.Name
+	}
+	typ := fn.Recv.List[0].Type
+	if star, ok := typ.(*ast.StarExpr); ok {
+		typ = star.X
+	}
+	switch tt := typ.(type) {
+	case *ast.IndexExpr:
+		typ = tt.X
+	case *ast.IndexListExpr:
+		typ = tt.X
+	}
+	if ident, ok := typ.(*ast.Ident); ok {
+		return ident.Name + "." + fn.Name.Name
+	}
+	return fn.Name.Name
 }
 
 // TestArchNoUnexpectedPackageGlobals enforces that mutable package-level global
@@ -97,19 +159,21 @@ func TestArchNoUnexpectedPackageGlobals(t *testing.T) {
 
 // TestArchSingleProcessExitAndNoGlobalKingpin walks every production AST (both
 // function bodies and package-level initializers) to enforce that process
-// termination occurs solely in Run() and global kingpin APIs are never used.
+// termination occurs solely in Run() and only an explicitly constructed
+// kingpin.Application is used. kingpin is checked with an allowlist because
+// most package-level helpers (Parse, Fatalf, FatalIfError, Usage, ...) go
+// through the global CommandLine and its os.Exit terminator.
 func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
-	forbiddenKingpin := map[string]bool{
-		"CommandLine": true, "MustParse": true, "Parse": true,
-		"Flag": true, "Arg": true, "Command": true,
-		"Version": true, "HelpFlag": true,
+	const kingpinPath = "github.com/alecthomas/kingpin/v2"
+	allowedKingpin := map[string]bool{
+		"New": true, "Application": true, "ApplicationModel": true,
 	}
 
 	for _, pf := range parseProductionExporterFiles(t) {
 		for _, decl := range pf.file.Decls {
 			curFunc := ""
 			if fn, ok := decl.(*ast.FuncDecl); ok {
-				curFunc = fn.Name.Name
+				curFunc = funcKey(fn)
 				if curFunc == "logFatalf" {
 					t.Errorf("%s: logFatalf is forbidden; return errors to Run() instead", pf.name)
 				}
@@ -119,21 +183,20 @@ func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
 				if !ok {
 					return true
 				}
-				pkg, ok := sel.X.(*ast.Ident)
+				importPath, name, ok := pf.pkgSelector(sel)
 				if !ok {
 					return true
 				}
 				pos := pf.fset.Position(sel.Pos())
-				if pkg.Name == "os" && sel.Sel.Name == "Exit" {
+				switch {
+				case importPath == "os" && name == "Exit":
 					if pf.name != "main.go" || curFunc != "Run" {
 						t.Errorf("%s:%d: os.Exit in %q is forbidden; only Run() may terminate the process", pf.name, pos.Line, curFunc)
 					}
-				}
-				if pkg.Name == "log" && strings.HasPrefix(sel.Sel.Name, "Fatal") {
-					t.Errorf("%s:%d: log.%s is forbidden; return errors to Run() instead", pf.name, pos.Line, sel.Sel.Name)
-				}
-				if pkg.Name == "kingpin" && forbiddenKingpin[sel.Sel.Name] {
-					t.Errorf("%s:%d: global kingpin.%s is forbidden; build a fresh kingpin.New instance in cli.go", pf.name, pos.Line, sel.Sel.Name)
+				case importPath == "log" && strings.HasPrefix(name, "Fatal"):
+					t.Errorf("%s:%d: log.%s is forbidden; return errors to Run() instead", pf.name, pos.Line, name)
+				case importPath == kingpinPath && !allowedKingpin[name]:
+					t.Errorf("%s:%d: kingpin.%s is forbidden; use methods on the kingpin.New application built in cli.go", pf.name, pos.Line, name)
 				}
 				return true
 			})
@@ -141,8 +204,10 @@ func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
 	}
 }
 
-// TestArchSQLPoolEncapsulation enforces that direct access to Server.db stays
-// encapsulated inside server.go (guarded by dbMu).
+// TestArchSQLPoolEncapsulation enforces that every `.db` field selector stays
+// inside server.go, so the connection pool is only reached through Server
+// methods. This is a syntactic check: it does not verify dbMu usage within
+// server.go, which is left to review and the -race tests.
 func TestArchSQLPoolEncapsulation(t *testing.T) {
 	for _, pf := range parseProductionExporterFiles(t) {
 		if pf.name == "server.go" {
@@ -164,10 +229,10 @@ func TestArchSQLPoolEncapsulation(t *testing.T) {
 // at approved non-request boundaries and forbids context.TODO() in production code.
 func TestArchContextBackgroundBoundaries(t *testing.T) {
 	allowed := map[string]map[string]bool{
-		"exporter.go":  {"Collect": true, "Lock": true},
-		"health.go":    {"start": true},
-		"server.go":    {"Check": true, "ProbeHealth": true, "Collect": true},
-		"collector.go": {"Collect": true},
+		"exporter.go":  {"Exporter.Collect": true, "collectionLock.Lock": true},
+		"health.go":    {"healthMonitor.start": true},
+		"server.go":    {"Server.Check": true, "Server.ProbeHealth": true, "Server.Collect": true},
+		"collector.go": {"Collector.Collect": true},
 		"log.go":       {"logf": true},
 	}
 
@@ -178,21 +243,22 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
+			key := funcKey(fn)
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
-				pkg, ok := sel.X.(*ast.Ident)
-				if !ok || pkg.Name != "context" {
+				importPath, name, ok := pf.pkgSelector(sel)
+				if !ok || importPath != "context" {
 					return true
 				}
 				pos := pf.fset.Position(sel.Pos())
-				if sel.Sel.Name == "TODO" {
+				if name == "TODO" {
 					t.Errorf("%s:%d: context.TODO() is forbidden in production code", pf.name, pos.Line)
 				}
-				if sel.Sel.Name == "Background" && !fileAllowed[fn.Name.Name] {
-					t.Errorf("%s:%d: unexpected context.Background() in %s; propagate caller context", pf.name, pos.Line, fn.Name.Name)
+				if name == "Background" && !fileAllowed[key] {
+					t.Errorf("%s:%d: unexpected context.Background() in %s; propagate caller context", pf.name, pos.Line, key)
 				}
 				return true
 			})
@@ -203,7 +269,6 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 // TestArchVersionSingleSourceOfTruth verifies that the fallback version in
 // exporter.Version matches Makefile, Dockerfile, and standalone nfpm configs.
 func TestArchVersionSingleSourceOfTruth(t *testing.T) {
-	root := repoRootDir(t)
 	checks := []struct {
 		rel string
 		re  *regexp.Regexp
@@ -217,10 +282,7 @@ func TestArchVersionSingleSourceOfTruth(t *testing.T) {
 	}
 
 	for _, c := range checks {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(c.rel)))
-		if err != nil {
-			t.Fatalf("read %s: %v", c.rel, err)
-		}
+		data := readRepoFileOrSkip(t, c.rel)
 		m := c.re.FindSubmatch(data)
 		if m == nil {
 			t.Fatalf("%s: version pattern not found", c.rel)

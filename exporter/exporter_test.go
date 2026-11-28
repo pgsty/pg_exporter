@@ -454,7 +454,7 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 	})
 
 	t.Run("Close blocks post-close scrapes and discovery without WaitGroup race", func(t *testing.T) {
-		var scrapeCalls atomic.Int32
+		var scrapeCalls, spawned atomic.Int32
 		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
 		primary.beforeScrape = func(_ context.Context, srv *Server) error {
 			scrapeCalls.Add(1)
@@ -469,32 +469,71 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 			server:  primary,
 			servers: map[string]*Server{},
 			queries: map[string]*Query{"q": makeGaugeQuery("q", 1)},
+			// Stub discovered servers so the test never dials a real database.
+			serverFactory: func(dsn string, opts ...ServerOpt) *Server {
+				spawned.Add(1)
+				s := NewServer(dsn, opts...)
+				s.beforeScrape = func(_ context.Context, srv *Server) error {
+					srv.UP, srv.Version = true, 160000
+					return nil
+				}
+				s.Planned = true
+				return s
+			},
 		}
 		e.setupInternalMetrics()
 
-		var wg sync.WaitGroup
-		for range 4 {
+		collect := func() {
+			ch := make(chan prometheus.Metric)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for range ch {
+				}
+			}()
+			e.Collect(ch)
+			close(ch)
+			<-done
+		}
+
+		// Every worker finishes one full create/collect/replace/remove round
+		// before Close starts, then keeps going so Close overlaps live
+		// discovery, async teardown (closingWG.Add) and scrapes.
+		const workers = 4
+		var ready, wg sync.WaitGroup
+		ready.Add(workers)
+		for w := range workers {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				for range 20 {
-					e.CreateServer("app1")
-					e.RemoveServer("app1")
-					e.Collect(make(chan prometheus.Metric, 32))
+				name := fmt.Sprintf("app%d", w)
+				for i := range 50 {
+					e.CreateServer(name)
+					collect()
+					e.CreateServer(name) // replace: async close of the old server
+					e.RemoveServer(name) // remove: async close of the new server
+					if i == 0 {
+						ready.Done()
+					}
 				}
 			}()
+		}
+		ready.Wait()
+		if scrapeCalls.Load() == 0 || spawned.Load() < 2*workers {
+			t.Fatalf("workers did not exercise scrape/discovery before Close: scrapes=%d spawned=%d", scrapeCalls.Load(), spawned.Load())
 		}
 		e.Close()
 		wg.Wait()
 
 		before := scrapeCalls.Load()
-		e.Collect(make(chan prometheus.Metric, 32))
+		spawnedBefore := spawned.Load()
+		collect()
 		if scrapeCalls.Load() != before {
 			t.Fatalf("Collect ran after Close(): before=%d after=%d", before, scrapeCalls.Load())
 		}
 		e.CreateServer("after_close")
-		if len(e.IterateServer()) != 0 {
-			t.Fatalf("CreateServer installed server after Close()")
+		if len(e.IterateServer()) != 0 || spawned.Load() != spawnedBefore {
+			t.Fatalf("CreateServer installed server after Close(): servers=%d spawned %d->%d", len(e.IterateServer()), spawnedBefore, spawned.Load())
 		}
 	})
 }
