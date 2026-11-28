@@ -18,7 +18,27 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-const httpWriteTimeout = 30 * time.Second
+const (
+	httpReadHeaderTimeout = 5 * time.Second
+	httpReadTimeout       = 10 * time.Second
+	httpWriteTimeout      = 30 * time.Second
+	httpIdleTimeout       = 2 * time.Minute
+)
+
+// newHTTPServer builds the configured HTTP server with all exporter endpoints
+// and instrumented metrics handler registered on telemetryPath.
+func newHTTPServer(e *Exporter, telemetryPath string, reg prometheus.Registerer, extra prometheus.Gatherer) *http.Server {
+	mux := http.NewServeMux()
+	metrics := promhttp.InstrumentMetricHandler(reg, newMetricsHandler(e, extra))
+	registerHTTPRoutes(mux, e, telemetryPath, metrics)
+	return &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
+		ReadTimeout:       httpReadTimeout,
+		WriteTimeout:      httpWriteTimeout,
+		IdleTimeout:       httpIdleTimeout,
+	}
+}
 
 type requestCollector struct {
 	*Exporter

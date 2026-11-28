@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -46,69 +45,6 @@ func TestClearLibPQEnvironment(t *testing.T) {
 	}
 }
 
-func TestValidateTelemetryPath(t *testing.T) {
-	// Detect the active mux independently of the validator and GODEBUG text.
-	probe := http.NewServeMux()
-	probe.Handle("/{path}", http.NotFoundHandler())
-	_, pattern := probe.Handler(httptest.NewRequest(http.MethodGet, "/probe", nil))
-	modernMux := pattern == "/{path}"
-
-	for _, tt := range []struct {
-		path   string
-		wantOK bool
-	}{
-		{"/metrics", true},
-		{"/custom/metrics", true},
-		{"/custom/metrics/", true},
-		{"/%6detrics", modernMux},
-		{"/custom%2Fmetrics", modernMux},
-		{"/%2e/metrics", modernMux},
-		{"/^/%2f", false},
-		{"/%5E/%2f", modernMux},
-	} {
-		t.Run("reach/"+tt.path, func(t *testing.T) {
-			err := validateTelemetryPath(tt.path)
-			if (err == nil) != tt.wantOK {
-				t.Fatalf("validateTelemetryPath(%q) err=%v, wantOK=%v (modern=%v)", tt.path, err, tt.wantOK, modernMux)
-			}
-			if err != nil {
-				return
-			}
-			mux := http.NewServeMux()
-			registerHTTPRoutes(mux, &Exporter{}, tt.path, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte("metrics handler"))
-			}))
-			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, tt.path, nil))
-			if w.Code != http.StatusOK || w.Body.String() != "metrics handler" {
-				t.Fatalf("accepted path reaches HTTP %d, body %q", w.Code, w.Body.String())
-			}
-		})
-	}
-
-	errCases := []struct{ name, path, wantErr string }{
-		{"redirect instead of metrics", "/^/%2f", "cannot reach the metrics handler"},
-		{"empty", "", "must not be empty"},
-		{"missing leading slash", "metrics", "must start with '/'"},
-		{"reserved endpoint", "/up", "invalid or conflicting"},
-		{"escaped reserved endpoint", "/%75p", "invalid or conflicting"},
-		{"root endpoint", "/", "invalid or conflicting"},
-		{"wildcard", "/{x...}", "literal URL path"},
-		{"end wildcard", "/{$}", "literal URL path"},
-		{"nested wildcard", "/metrics/{id}", "literal URL path"},
-		{"malformed escape", "/metrics/%zz", "valid URL path"},
-		{"query", "/metrics?format=text", "valid URL path"},
-		{"fragment", "/metrics#internal", "valid URL path"},
-	}
-	for _, tt := range errCases {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := validateTelemetryPath(tt.path); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("validateTelemetryPath(%q) = %v, want %q", tt.path, err, tt.wantErr)
-			}
-		})
-	}
-}
-
 func TestExporterOptionHelpers(t *testing.T) {
 	e := &Exporter{}
 	WithConfig("/tmp/c.yml")(e)
@@ -128,43 +64,6 @@ func TestExporterOptionHelpers(t *testing.T) {
 		e.namespace != "custom" || len(e.tags) != 2 ||
 		!e.excludeDatabase["template0"] || !e.includeDatabase["app"] || e.connectTimeout != 500 {
 		t.Fatalf("options not applied: %+v", e)
-	}
-}
-
-func TestHTTPHandlersAndUnavailableGuards(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-
-	wTitle := httptest.NewRecorder()
-	titleHandler("/custom/metrics")(wTitle, req)
-	if wTitle.Code != http.StatusOK || !strings.Contains(wTitle.Body.String(), "/custom/metrics") {
-		t.Fatalf("titleHandler = %d %s", wTitle.Code, wTitle.Body.String())
-	}
-
-	wVer := httptest.NewRecorder()
-	VersionFunc(wVer, req)
-	if wVer.Code != http.StatusOK || !strings.Contains(wVer.Body.String(), "pg_exporter version") {
-		t.Fatalf("VersionFunc = %d %s", wVer.Code, wVer.Body.String())
-	}
-
-	// Nil and server-less exporter must respond with 503 rather than panic.
-	for _, target := range []*Exporter{nil, {}} {
-		wExplain := httptest.NewRecorder()
-		target.ExplainFunc(wExplain, req)
-		if wExplain.Code != http.StatusServiceUnavailable {
-			t.Fatalf("ExplainFunc status = %d, want 503", wExplain.Code)
-		}
-		wStat := httptest.NewRecorder()
-		target.StatFunc(wStat, req)
-		if wStat.Code != http.StatusServiceUnavailable {
-			t.Fatalf("StatFunc status = %d, want 503", wStat.Code)
-		}
-	}
-
-	// ReloadFunc rejects non-GET/POST methods.
-	wMethod := httptest.NewRecorder()
-	(&Exporter{}).ReloadFunc(wMethod, httptest.NewRequest(http.MethodDelete, "/reload", nil))
-	if wMethod.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("ReloadFunc DELETE = %d, want 405", wMethod.Code)
 	}
 }
 

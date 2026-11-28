@@ -3,15 +3,12 @@ package exporter
 import (
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
 	"sort"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/exporter-toolkit/web"
 )
 
@@ -153,22 +150,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}()
 
-	mux := http.NewServeMux()
-	metrics := promhttp.InstrumentMetricHandler(
-		prometheus.DefaultRegisterer,
-		newMetricsHandler(exp, prometheus.DefaultGatherer),
-	)
-	registerHTTPRoutes(mux, exp, cfg.metricPath, metrics)
-
+	srv := newHTTPServer(exp, cfg.metricPath, prometheus.DefaultRegisterer, prometheus.DefaultGatherer)
 	logInfof("pg_exporter for %s start, listen on %s%s", ShadowPGURL(cfg.pgURL), listenAddr, cfg.metricPath)
 
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      httpWriteTimeout,
-		IdleTimeout:       2 * time.Minute,
-	}
 	if err := web.ListenAndServe(srv, cfg.webConfig, Logger); err != nil {
 		logErrorf("http server failed: %s", err.Error())
 		return 1
