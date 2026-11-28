@@ -163,6 +163,24 @@ docker-build:
 		-t $(DOCKER_REPO):dev .
 
 ###############################################################
+#                         Verify                              #
+###############################################################
+test:
+	go test -race -count=1 ./...
+	GODEBUG=httpmuxgo121=1 go test -count=1 ./...
+
+vet:
+	go vet ./...
+
+lint:
+	golangci-lint run ./...
+
+check:
+	go mod tidy -diff
+	$(MAKE) conf conf9 && git diff --exit-code pg_exporter.yml legacy/pg_exporter.yml
+	$(MAKE) test vet
+
+###############################################################
 #                         Develop                             #
 ###############################################################
 install: build
@@ -184,7 +202,9 @@ curl:
 
 .PHONY: build clean build-darwin-amd64 build-darwin-arm64 build-linux-amd64 build-linux-arm64 \
  r release release-darwin release-linux linux-amd64 linux-arm64 darwin-amd64 darwin-arm64 \
+ conf conf9 conf-pg9 release-dir release-clean \
  docker docker-build \
- install uninstall debug curl \
+ test vet lint check \
+ install uninstall runb run debug curl \
  goreleaser-install goreleaser-snapshot goreleaser-build goreleaser-release goreleaser-test-release \
  goreleaser-check release-new goreleaser-local

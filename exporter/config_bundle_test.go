@@ -4,16 +4,21 @@ import (
 	"bufio"
 	"bytes"
 	"database/sql"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.yaml.in/yaml/v4"
 )
 
 func repoRootDir(t *testing.T) string {
@@ -344,5 +349,151 @@ SELECT *, 1 AS heap_tuples_scanned, 2 AS heap_blks_total, 1 AS heap_blks_scanned
 	}
 	if len(seen) != 3 {
 		t.Fatalf("missing progress collectors: %v", seen)
+	}
+}
+
+func TestConfigBundlesStrictYAMLFields(t *testing.T) {
+	root := repoRootDir(t)
+	for _, rel := range []string{"config", filepath.Join("legacy", "config")} {
+		dir := filepath.Join(root, rel)
+		t.Run(rel, func(t *testing.T) {
+			for _, name := range listSortedYAMLFiles(t, dir, true) {
+				path := filepath.Join(dir, name)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dec := yaml.NewDecoder(bytes.NewReader(data))
+				dec.KnownFields(true)
+				var queries map[string]*Query
+				if err := dec.Decode(&queries); err != nil && !errors.Is(err, io.EOF) {
+					t.Errorf("%s contains unknown or invalid YAML fields: %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigNoCrossCollectorMetricCollisions(t *testing.T) {
+	allTags := func(queries map[string]*Query) (exts, schemas map[string]bool, tags []string) {
+		exts, schemas = map[string]bool{}, map[string]bool{}
+		tagSet := map[string]bool{}
+		for _, q := range queries {
+			for _, tag := range q.Tags {
+				switch {
+				case strings.HasPrefix(tag, "extension:"):
+					exts[strings.TrimPrefix(tag, "extension:")] = true
+				case strings.HasPrefix(tag, "schema:"):
+					schemas[strings.TrimPrefix(tag, "schema:")] = true
+				case tag == "cluster" || tag == "pgbouncer" || isPrimaryRoleTag(tag) || isReplicaRoleTag(tag) ||
+					strings.HasPrefix(tag, "dbname:") || strings.HasPrefix(tag, "username:") || strings.HasPrefix(tag, "not:"):
+				default:
+					tagSet[tag] = true
+				}
+			}
+		}
+		for tag := range tagSet {
+			tags = append(tags, tag)
+		}
+		return exts, schemas, tags
+	}
+
+	checkMatrix := func(t *testing.T, relDir string, versions []int, pgbouncer bool) {
+		t.Helper()
+		queries := loadConfigDirForTest(t, relDir)
+		exts, schemas, tags := allTags(queries)
+		roles := []bool{false, true}
+		scopes := []bool{false, true}
+		if pgbouncer {
+			roles = []bool{false}
+			scopes = []bool{false}
+		}
+
+		for _, ver := range versions {
+			for _, recovery := range roles {
+				for _, forked := range scopes {
+					dsn := "postgres://monitor@localhost/postgres"
+					if pgbouncer {
+						dsn = "postgres://monitor@localhost/pgbouncer"
+					}
+					s := NewServer(dsn, WithQueries(queries), WithServerTags(tags))
+					s.Version = ver
+					s.Recovery = recovery
+					s.Forked = forked
+					s.Extensions = exts
+					s.Namespaces = schemas
+					s.Plan()
+
+					seen := make(map[string]string)
+					for _, c := range s.Collectors {
+						for _, metricCol := range c.MetricNames {
+							col := c.Columns[metricCol]
+							base := c.MetricFullName(col)
+							families := []string{base}
+							if col.IsHistogram() {
+								families = histogramFamilyNames(base)
+							}
+							for _, fam := range families {
+								if prev, exists := seen[fam]; exists {
+									t.Errorf("%s ver=%d recovery=%v forked=%v: metric family %q collides between %s and %s",
+										relDir, ver, recovery, forked, fam, prev, c.Branch)
+								}
+								seen[fam] = c.Branch
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	var pgVersions []int
+	for v := 100000; v <= 190000; v += 10000 {
+		pgVersions = append(pgVersions, v)
+	}
+	var pgbVersions []int
+	for v := 10800; v <= 12600; v += 100 {
+		pgbVersions = append(pgbVersions, v)
+	}
+	t.Run("PG10..PG19", func(t *testing.T) { checkMatrix(t, "config", pgVersions, false) })
+	t.Run("PgBouncer1.8..1.26", func(t *testing.T) { checkMatrix(t, "config", pgbVersions, true) })
+	t.Run("LegacyPG9.1..9.6", func(t *testing.T) {
+		checkMatrix(t, "legacy/config", []int{90100, 90200, 90300, 90400, 90500, 90600}, false)
+	})
+}
+
+func TestREADMEBundleCountsMatchConfig(t *testing.T) {
+	root := repoRootDir(t)
+	configDir := filepath.Join(root, "config")
+	files := listSortedYAMLFiles(t, configDir, true)
+	queries := loadConfigDirForTest(t, "config")
+
+	namespaces := make(map[string]struct{})
+	metrics := make(map[string]struct{})
+	for _, q := range queries {
+		namespaces[q.Name] = struct{}{}
+		for _, colName := range q.MetricNames {
+			metrics[q.MetricFullName(q.Columns[colName])] = struct{}{}
+		}
+	}
+
+	readmeBytes, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(readmeBytes)
+
+	wantSnippets := []string{
+		fmt.Sprintf("**%d distinct metrics** across **%d collector branches** and **%d namespaces**", len(metrics), len(queries), len(namespaces)),
+		fmt.Sprintf("**%d YAML files**", len(files)),
+		fmt.Sprintf("**%d query branches**", len(queries)),
+		fmt.Sprintf("**%d collector namespaces**", len(namespaces)),
+		fmt.Sprintf("**%d distinct metric definitions**", len(metrics)),
+		fmt.Sprintf("ships %s collector definition files", strconv.Itoa(len(files))),
+	}
+	for _, want := range wantSnippets {
+		if !strings.Contains(readme, want) {
+			t.Errorf("README.md out of sync with config/: missing %q", want)
+		}
 	}
 }

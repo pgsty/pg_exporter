@@ -299,7 +299,7 @@ func (q *Collector) executeContext(ctx context.Context) {
 
 	columnNames, err := rows.Columns()
 	if err != nil {
-		q.err = fmt.Errorf("query [%s] fail retriving rows meta: %w", q.Name, err)
+		q.err = fmt.Errorf("query [%s] fail retrieving rows meta: %w", q.Name, err)
 		return
 	}
 
