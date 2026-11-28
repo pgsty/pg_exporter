@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,23 +15,39 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// GetConfig resolves the config path with precedence: CLI flag > env > default files.
-func GetConfig() string {
-	if res := *configPath; res != "" {
-		logInfof("retrieve config path %s from command line", res)
-		return res
+// resolveConfigPath resolves the config path with precedence: CLI flag > env > default files.
+func resolveConfigPath(cliPath string, getenv func(string) string, stat func(string) (os.FileInfo, error)) string {
+	if cliPath != "" {
+		logInfof("retrieve config path %s from command line", cliPath)
+		return cliPath
 	}
-	if res := os.Getenv("PG_EXPORTER_CONFIG"); res != "" {
+	if res := getenv("PG_EXPORTER_CONFIG"); res != "" {
 		logInfof("retrieve config path %s from PG_EXPORTER_CONFIG", res)
 		return res
 	}
 	for _, res := range []string{"pg_exporter.yml", "/etc/pg_exporter.yml", "/etc/pg_exporter"} {
-		if _, err := os.Stat(res); err == nil {
+		if _, err := stat(res); err == nil {
 			logInfof("fallback on default config path: %s", res)
 			return res
 		}
 	}
 	return ""
+}
+
+// LoadConfigReader reads, parses, and finalizes YAML query definitions from r.
+func LoadConfigReader(r io.Reader) (map[string]*Query, error) {
+	b, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("fail reading config file: %w", err)
+	}
+	queries, err := ParseConfig(b)
+	if err != nil {
+		return nil, fmt.Errorf("fail parsing config file: %w", err)
+	}
+	if err := FinalizeQueries(queries, "<reader>"); err != nil {
+		return nil, fmt.Errorf("fail finalizing config: %w", err)
+	}
+	return queries, nil
 }
 
 // ParseConfig unmarshals and validates YAML query definitions.

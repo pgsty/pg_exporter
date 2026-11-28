@@ -55,11 +55,6 @@ func logInfof(format string, v ...any)  { logf(slog.LevelInfo, format, v...) }
 func logWarnf(format string, v ...any)  { logf(slog.LevelWarn, format, v...) }
 func logErrorf(format string, v ...any) { logf(slog.LevelError, format, v...) }
 
-func logFatalf(format string, v ...any) {
-	logf(slog.LevelError, format, v...)
-	os.Exit(1)
-}
-
 /* ================ Value Conversion ================ */
 
 // parseFloat64 converts a raw SQL datum into a float64 using a Column's pre-parsed

@@ -54,7 +54,7 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 - The CLI, HTTP endpoints, bundled collectors, and metric names and labels remain compatible with v1.6.1. Startup and reload continue to follow `.yml` and `.yaml` symlinks to collector directories.
 - SQL collectors resolve result columns once per query execution and log each missing scalar column once.
-- Go callers now reload the owning exporter with `(*Exporter).Reload()`. Code that used the global `PgExporter`, the package-level `Reload`, or the embedded `*sql.DB` on `Server` needs updating.
+- Go callers now reload the owning exporter with `(*Exporter).Reload()`. Code that used the global `PgExporter`, the package-level `Reload`, the embedded `*sql.DB` on `Server`, or the global-flag CLI helpers (`ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, `DryRun`) needs updating.
 
 ### v1.6.1
 

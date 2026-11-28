@@ -205,18 +205,29 @@ func TestLoadConfigDirectory(t *testing.T) {
 	})
 }
 
-func TestGetConfigPrecedence(t *testing.T) {
-	originConfigPath := *configPath
-	t.Cleanup(func() { *configPath = originConfigPath })
+func TestResolveConfigPathPrecedence(t *testing.T) {
+	env := map[string]string{"PG_EXPORTER_CONFIG": "/tmp/from-env.yml"}
+	getenv := func(k string) string { return env[k] }
+	noFile := func(string) (os.FileInfo, error) { return nil, os.ErrNotExist }
 
-	*configPath = "/tmp/from-cli.yml"
-	t.Setenv("PG_EXPORTER_CONFIG", "/tmp/from-env.yml")
-	if got := GetConfig(); got != "/tmp/from-cli.yml" {
-		t.Fatalf("GetConfig CLI precedence = %s", got)
+	if got := resolveConfigPath("/tmp/from-cli.yml", getenv, noFile); got != "/tmp/from-cli.yml" {
+		t.Fatalf("CLI precedence = %s", got)
 	}
-	*configPath = ""
-	if got := GetConfig(); got != "/tmp/from-env.yml" {
-		t.Fatalf("GetConfig env fallback = %s", got)
+	if got := resolveConfigPath("", getenv, noFile); got != "/tmp/from-env.yml" {
+		t.Fatalf("env fallback = %s", got)
+	}
+	delete(env, "PG_EXPORTER_CONFIG")
+	hasEtc := func(path string) (os.FileInfo, error) {
+		if path == "/etc/pg_exporter.yml" {
+			return nil, nil
+		}
+		return nil, os.ErrNotExist
+	}
+	if got := resolveConfigPath("", getenv, hasEtc); got != "/etc/pg_exporter.yml" {
+		t.Fatalf("default fallback = %s, want /etc/pg_exporter.yml", got)
+	}
+	if got := resolveConfigPath("", getenv, noFile); got != "" {
+		t.Fatalf("missing default = %q, want empty", got)
 	}
 }
 

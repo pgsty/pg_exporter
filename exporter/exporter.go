@@ -411,16 +411,9 @@ func newExporterWithServerFactory(dsn string, serverFactory func(string, ...Serv
 		e.queries = queries
 	}
 	if e.configReader != nil {
-		b, err := io.ReadAll(e.configReader)
+		queries, err := LoadConfigReader(e.configReader)
 		if err != nil {
-			return nil, fmt.Errorf("fail reading config file: %w", err)
-		}
-		queries, err := ParseConfig(b)
-		if err != nil {
-			return nil, fmt.Errorf("fail parsing config file: %w", err)
-		}
-		if err := FinalizeQueries(queries, "<reader>"); err != nil {
-			return nil, fmt.Errorf("fail finalizing config: %w", err)
+			return nil, err
 		}
 		e.queries = queries
 	}

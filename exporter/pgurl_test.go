@@ -64,43 +64,54 @@ func TestParseDatnameAndReplaceDatname(t *testing.T) {
 	}
 }
 
-func TestRetrievePGURLPriority(t *testing.T) {
-	originPGURL := *pgURL
-	t.Cleanup(func() { *pgURL = originPGURL })
-
-	t.Setenv("PG_EXPORTER_URL", "postgresql://env-user:env-pass@localhost:5432/envdb")
-	t.Setenv("PGURL", "postgresql://pgurl-user:pgurl-pass@localhost:5432/pgurldb")
-	t.Setenv("PG_EXPORTER_URL_FILE", "")
-
-	*pgURL = "postgresql://cli-user:cli-pass@localhost:5432/clidb"
-	if got := RetrievePGURL(); got != *pgURL {
-		t.Fatalf("RetrievePGURL CLI precedence failed: got %s", got)
-	}
-
-	*pgURL = ""
-	if got := RetrievePGURL(); got != os.Getenv("PG_EXPORTER_URL") {
-		t.Fatalf("RetrievePGURL env precedence failed: got %s", got)
-	}
-
-	t.Setenv("PG_EXPORTER_URL", "")
-	if got := RetrievePGURL(); got != os.Getenv("PGURL") {
-		t.Fatalf("RetrievePGURL PGURL fallback failed: got %s", got)
-	}
-
-	t.Setenv("PGURL", "")
+func TestResolvePGURLPriorityAndErrors(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "dsn.txt")
 	fileURL := "postgresql://file-user:file-pass@localhost:5432/filedb"
-	if err := os.WriteFile(file, []byte(fileURL), 0o644); err != nil {
+	if err := os.WriteFile(file, []byte("  "+fileURL+"\n"), 0o644); err != nil {
 		t.Fatalf("write dsn file failed: %v", err)
 	}
-	t.Setenv("PG_EXPORTER_URL_FILE", file)
-	if got := RetrievePGURL(); got != fileURL {
-		t.Fatalf("RetrievePGURL file fallback failed: got %s", got)
+	emptyFile := filepath.Join(t.TempDir(), "empty.txt")
+	if err := os.WriteFile(emptyFile, []byte("   \n\t "), 0o644); err != nil {
+		t.Fatalf("write empty dsn file failed: %v", err)
 	}
 
-	t.Setenv("PG_EXPORTER_URL_FILE", "")
-	if got := RetrievePGURL(); got != defaultPGURL {
-		t.Fatalf("RetrievePGURL default fallback failed: got %s", got)
+	env := map[string]string{
+		"PG_EXPORTER_URL": "postgresql://env-user:env-pass@localhost:5432/envdb",
+		"PGURL":           "postgresql://pgurl-user:pgurl-pass@localhost:5432/pgurldb",
+	}
+	getenv := func(k string) string { return env[k] }
+
+	if got, err := retrieveRawPGURL("postgresql://cli-user:cli-pass@localhost:5432/clidb", getenv, os.ReadFile); err != nil || got != "postgresql://cli-user:cli-pass@localhost:5432/clidb" {
+		t.Fatalf("CLI precedence failed: got=%q err=%v", got, err)
+	}
+	if got, err := retrieveRawPGURL("", getenv, os.ReadFile); err != nil || got != env["PG_EXPORTER_URL"] {
+		t.Fatalf("PG_EXPORTER_URL precedence failed: got=%q err=%v", got, err)
+	}
+
+	delete(env, "PG_EXPORTER_URL")
+	if got, err := retrieveRawPGURL("", getenv, os.ReadFile); err != nil || got != env["PGURL"] {
+		t.Fatalf("PGURL fallback failed: got=%q err=%v", got, err)
+	}
+
+	delete(env, "PGURL")
+	env["PG_EXPORTER_URL_FILE"] = file
+	if got, err := resolvePGURL("", getenv, os.ReadFile); err != nil || got != fileURL+"?sslmode=disable" {
+		t.Fatalf("file fallback failed: got=%q err=%v", got, err)
+	}
+
+	env["PG_EXPORTER_URL_FILE"] = emptyFile
+	if got, err := resolvePGURL("", getenv, os.ReadFile); err == nil {
+		t.Fatalf("empty URL file must fail, got %q", got)
+	}
+
+	env["PG_EXPORTER_URL_FILE"] = filepath.Join(t.TempDir(), "missing.txt")
+	if got, err := resolvePGURL("", getenv, os.ReadFile); err == nil {
+		t.Fatalf("missing URL file must fail, got %q", got)
+	}
+
+	delete(env, "PG_EXPORTER_URL_FILE")
+	if got, err := resolvePGURL("", getenv, os.ReadFile); err != nil || got != defaultPGURL {
+		t.Fatalf("default fallback failed: got=%q err=%v", got, err)
 	}
 }
 

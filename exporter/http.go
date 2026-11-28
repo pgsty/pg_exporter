@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -243,8 +244,7 @@ func (e *Exporter) ReloadFunc(w http.ResponseWriter, r *http.Request) {
 
 func VersionFunc(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = fmt.Fprintf(w, "pg_exporter version %s\nrevision: %s\nbranch: %s\ngo version: %s\nbuild date: %s\ngoos: %s\ngoarch: %s",
-		Version, Revision, Branch, GoVersion, BuildDate, GOOS, GOARCH)
+	_, _ = io.WriteString(w, buildInfoText())
 }
 
 func titleHandler(telemetryPath string) http.HandlerFunc {
