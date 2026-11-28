@@ -2,6 +2,7 @@ package exporter
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"database/sql/driver"
@@ -113,15 +114,25 @@ func (s *Server) GetConnectTimeout() time.Duration {
 	return time.Duration(s.ConnectTimeout) * time.Millisecond
 }
 
-// Name returns the connected database name or the redacted DSN as fallback.
-func (s *Server) Name() string {
+func (s *Server) nameLocked() string {
 	if s.Database != "" {
 		return s.Database
 	}
 	return ShadowPGURL(s.dsn)
 }
 
-func (s *Server) Error() error { return s.err }
+// Name returns the connected database name or the redacted DSN as fallback.
+func (s *Server) Name() string {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.nameLocked()
+}
+
+func (s *Server) Error() error {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.err
+}
 
 func (s *Server) currentDB() *sql.DB {
 	s.dbMu.RLock()
@@ -164,7 +175,7 @@ func (s *Server) ResetQueries(queries map[string]*Query) {
 	s.queries = queries
 	s.Collectors = nil
 	s.Planned = false
-	s.ResetStats()
+	s.resetStatsLocked()
 }
 
 // ProbeHealth performs a lightweight reachability and role probe without acquiring
@@ -276,12 +287,12 @@ func pgbouncerPrecheck(parent context.Context, s *Server) error {
 
 	if newVer != 0 {
 		if s.Version != newVer {
-			logInfof("server [%s] pgbouncer version changed: from [%d] to [%d]", s.Name(), s.Version, newVer)
+			logInfof("server [%s] pgbouncer version changed: from [%d] to [%d]", s.nameLocked(), s.Version, newVer)
 			s.Planned = false
 		}
 		s.Version = newVer
 	} else {
-		logWarnf("server [%s] connected but failed to parse pgbouncer version (row=%q)", s.Name(), versionStr)
+		logWarnf("server [%s] connected but failed to parse pgbouncer version (row=%q)", s.nameLocked(), versionStr)
 	}
 	return nil
 }
@@ -328,7 +339,7 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	}
 	s.UP = true
 	if s.Version != version {
-		logInfof("server [%s] version changed: from [%d] to [%d]", s.Name(), s.Version, version)
+		logInfof("server [%s] version changed: from [%d] to [%d]", s.nameLocked(), s.Version, version)
 		s.Planned = false
 	}
 	s.Version = version
@@ -353,7 +364,7 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	}
 
 	if s.Recovery != recovery {
-		logInfof("server [%s] recovery status changed: from [%v] to [%v]", s.Name(), s.Recovery, recovery)
+		logInfof("server [%s] recovery status changed: from [%v] to [%v]", s.nameLocked(), s.Recovery, recovery)
 		s.Planned = false
 	}
 	s.Recovery = recovery
@@ -362,10 +373,13 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	}
 	s.Username = username
 	if s.Database != datname {
-		logInfof("server [%s] datname changed: from [%s] to [%s]", s.Name(), s.Database, datname)
+		logInfof("server [%s] datname changed: from [%s] to [%s]", s.nameLocked(), s.Database, datname)
 		s.Planned = false
 	}
 	s.Database = datname
+	if s.Databases == nil {
+		s.Databases = make(map[string]bool, 1)
+	}
 	s.Databases[datname] = true
 
 	newNamespaces := sliceToSet(namespaces)
@@ -379,18 +393,18 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	changes := make(map[string]bool)
 	for dbname := range newDBList {
 		if !s.Databases[dbname] {
-			logDebugf("server [%s] found new database %s", s.Name(), dbname)
+			logDebugf("server [%s] found new database %s", s.nameLocked(), dbname)
 			changes[dbname] = true
 		}
 	}
 	for dbname := range s.Databases {
 		if !newDBList[dbname] {
-			logDebugf("server [%s] found vanished database %s", s.Name(), dbname)
+			logDebugf("server [%s] found vanished database %s", s.nameLocked(), dbname)
 			changes[dbname] = false
 		}
 	}
 	if len(changes) > 0 && s.onDatabaseChange != nil {
-		logDebugf("server [%s] auto discovery database list change : %v", s.Name(), changes)
+		logDebugf("server [%s] auto discovery database list change : %v", s.nameLocked(), changes)
 		s.onDatabaseChange(changes)
 	}
 	s.Databases = newDBList
@@ -405,8 +419,15 @@ func sliceToSet(items []string) map[string]bool {
 	return set
 }
 
-// Plan installs all queries compatible with the server's current facts, sorted by priority.
+// Plan installs all queries compatible with the server's current facts,
+// sorted deterministically by (Priority, Branch).
 func (s *Server) Plan(queries ...*Query) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.planLocked(queries...)
+}
+
+func (s *Server) planLocked(queries ...*Query) {
 	if len(queries) > 0 {
 		newQueries := make(map[string]*Query, len(queries))
 		for _, q := range queries {
@@ -422,7 +443,7 @@ func (s *Server) Plan(queries ...*Query) {
 	instances := make([]*Collector, 0)
 	var installedNames, discardedNames []string
 	for name, query := range s.queries {
-		if ok, reason := s.Compatible(query); ok {
+		if ok, reason := s.compatibleLocked(query); ok {
 			instances = append(instances, NewCollector(query, s))
 			installedNames = append(installedNames, query.Branch)
 		} else {
@@ -432,17 +453,29 @@ func (s *Server) Plan(queries ...*Query) {
 	}
 
 	sort.Slice(instances, func(i, j int) bool {
-		return instances[i].Priority < instances[j].Priority
+		if instances[i].Priority != instances[j].Priority {
+			return instances[i].Priority < instances[j].Priority
+		}
+		return instances[i].Branch < instances[j].Branch
 	})
+	slices.Sort(installedNames)
+	slices.Sort(discardedNames)
+
 	s.Collectors = instances
-	s.ResetStats()
+	s.resetStatsLocked()
 	s.Planned = true
 	logInfof("server [%s] planned with %d queries, %d installed, %d discarded, installed: %s , discarded: %s",
-		s.Name(), len(s.queries), len(installedNames), len(discardedNames), strings.Join(installedNames, ", "), strings.Join(discardedNames, ", "))
+		s.nameLocked(), len(s.queries), len(installedNames), len(discardedNames), strings.Join(installedNames, ", "), strings.Join(discardedNames, ", "))
 }
 
 // ResetStats initializes fresh per-query statistics for all installed collectors.
 func (s *Server) ResetStats() {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.resetStatsLocked()
+}
+
+func (s *Server) resetStatsLocked() {
 	s.queryStats = make(map[string]*queryStat, len(s.Collectors))
 	for _, query := range s.Collectors {
 		if existing := s.queryStats[query.Name]; existing != nil {
@@ -455,7 +488,8 @@ func (s *Server) ResetStats() {
 	}
 }
 
-// snapshotStats returns a lock-free value copy of server and query statistics.
+// snapshotStats returns a lock-free, deterministically ordered value copy of
+// server and query statistics.
 func (s *Server) snapshotStats() serverStatsSnapshot {
 	s.lock.RLock()
 	defer s.lock.RUnlock()
@@ -471,11 +505,20 @@ func (s *Server) snapshotStats() serverStatsSnapshot {
 	for name, st := range s.queryStats {
 		snap.queries = append(snap.queries, namedQueryStat{name: name, queryStat: *st})
 	}
+	slices.SortFunc(snap.queries, func(a, b namedQueryStat) int {
+		return cmp.Compare(a.name, b.name)
+	})
 	return snap
 }
 
 // Compatible reports whether query should run on this server given its version, mode, role, and tags.
 func (s *Server) Compatible(query *Query) (bool, string) {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.compatibleLocked(query)
+}
+
+func (s *Server) compatibleLocked(query *Query) (bool, string) {
 	if query.Skip {
 		return false, fmt.Sprintf("query %s is marked skip", query.Name)
 	}
@@ -494,45 +537,46 @@ func (s *Server) Compatible(query *Query) (bool, string) {
 		}
 	}
 
+	serverName := s.nameLocked()
 	for _, tag := range query.Tags {
 		switch {
 		case strings.HasPrefix(tag, "extension:"):
 			if !s.Extensions[strings.TrimPrefix(tag, "extension:")] {
-				return false, fmt.Sprintf("server [%s] does not have extension %s", s.Name(), tag)
+				return false, fmt.Sprintf("server [%s] does not have extension %s", serverName, tag)
 			}
 		case strings.HasPrefix(tag, "schema:"):
 			if !s.Namespaces[strings.TrimPrefix(tag, "schema:")] {
-				return false, fmt.Sprintf("server [%s] does not have schema %s", s.Name(), tag)
+				return false, fmt.Sprintf("server [%s] does not have schema %s", serverName, tag)
 			}
 		case strings.HasPrefix(tag, "dbname:"):
 			if s.Database != strings.TrimPrefix(tag, "dbname:") {
-				return false, fmt.Sprintf("server [%s] dbname %s does not match query tag %s", s.Name(), s.Database, tag)
+				return false, fmt.Sprintf("server [%s] dbname %s does not match query tag %s", serverName, s.Database, tag)
 			}
 		case strings.HasPrefix(tag, "username:"):
 			if s.Username != strings.TrimPrefix(tag, "username:") {
-				return false, fmt.Sprintf("server [%s] username [%s] does not match %s", s.Name(), s.Username, tag)
+				return false, fmt.Sprintf("server [%s] username [%s] does not match %s", serverName, s.Username, tag)
 			}
 		case strings.HasPrefix(tag, "not:"):
 			if negTag := strings.TrimPrefix(tag, "not:"); s.HasTag(negTag) {
-				return false, fmt.Sprintf("server [%s] has tag %s that query %s forbids", s.Name(), negTag, query.Name)
+				return false, fmt.Sprintf("server [%s] has tag %s that query %s forbids", serverName, negTag, query.Name)
 			}
 		case tag == "cluster":
 			if s.Forked {
-				return false, fmt.Sprintf("cluster level query %s will not run on forked server %v", query.Name, s.Name())
+				return false, fmt.Sprintf("cluster level query %s will not run on forked server %v", query.Name, serverName)
 			}
-		case tag == "primary" || tag == "master" || tag == "leader":
+		case isPrimaryRoleTag(tag):
 			if s.Recovery {
-				return false, fmt.Sprintf("primary-only query %s will not run on standby server %v", query.Name, s.Name())
+				return false, fmt.Sprintf("primary-only query %s will not run on standby server %v", query.Name, serverName)
 			}
-		case tag == "standby" || tag == "replica" || tag == "slave":
+		case isReplicaRoleTag(tag):
 			if !s.Recovery {
-				return false, fmt.Sprintf("standby-only query %s will not run on primary server %v", query.Name, s.Name())
+				return false, fmt.Sprintf("standby-only query %s will not run on primary server %v", query.Name, serverName)
 			}
 		case tag == "pgbouncer":
 			// already checked above
 		default:
 			if !s.HasTag(tag) {
-				return false, fmt.Sprintf("server [%s] does not have tag %s that query %s requires", s.Name(), tag, query.Name)
+				return false, fmt.Sprintf("server [%s] does not have tag %s that query %s requires", serverName, tag, query.Name)
 			}
 		}
 	}
@@ -610,14 +654,14 @@ func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 		// Client disconnected or scrape budget expired: preserve last DB reachability
 		// and do not count as a target error.
 		s.UP = wasUP
-		logInfof("scrape of server [%s] interrupted: %s", s.Name(), s.err.Error())
+		logInfof("scrape of server [%s] interrupted: %s", s.nameLocked(), s.err.Error())
 	} else if s.err != nil {
 		s.UP = false
 		s.errorCount++
-		logErrorf("fail scraping server [%s]: %s", s.Name(), s.err.Error())
+		logErrorf("fail scraping server [%s]: %s", s.nameLocked(), s.err.Error())
 	} else {
 		s.UP = true
-		logDebugf("server [%s] scraped in %v", s.Name(), s.scrapeDone.Sub(s.scrapeBegin).Seconds())
+		logDebugf("server [%s] scraped in %v", s.nameLocked(), s.scrapeDone.Sub(s.scrapeBegin).Seconds())
 	}
 }
 
@@ -626,11 +670,11 @@ func (s *Server) runScrape(ctx context.Context, ch chan<- prometheus.Metric) (an
 		return false, err
 	}
 	if err = s.beforeScrape(ctx, s); err != nil {
-		logDebugf("fail establishing connection to %s: %s", s.Name(), err.Error())
+		logDebugf("fail establishing connection to %s: %s", s.nameLocked(), err.Error())
 		return false, err
 	}
 	if !s.Planned {
-		s.Plan()
+		s.planLocked()
 	}
 	if err = s.collectQueries(ctx, ch, true); err != nil {
 		return true, err

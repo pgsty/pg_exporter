@@ -38,18 +38,10 @@ func loadConfigDirForTest(t *testing.T, rel string) map[string]*Query {
 	return queries
 }
 
-func hasPrimaryRoleTag(q *Query) bool {
-	return q.HasTag("primary") || q.HasTag("master") || q.HasTag("leader")
-}
-
-func hasReplicaRoleTag(q *Query) bool {
-	return q.HasTag("replica") || q.HasTag("standby") || q.HasTag("slave")
-}
-
 func branchesMutuallyExclusive(appl []*Query) bool {
 	return len(appl) == 2 &&
-		((hasPrimaryRoleTag(appl[0]) && hasReplicaRoleTag(appl[1])) ||
-			(hasReplicaRoleTag(appl[0]) && hasPrimaryRoleTag(appl[1])))
+		((appl[0].hasPrimaryRoleTag() && appl[1].hasReplicaRoleTag()) ||
+			(appl[0].hasReplicaRoleTag() && appl[1].hasPrimaryRoleTag()))
 }
 
 func assertConfigVersionCoverage(t *testing.T, relDir string, versions []int, wantPgbouncer, allowRoleSplit bool) {

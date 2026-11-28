@@ -193,6 +193,22 @@ func (q *Query) HasTag(tag string) bool {
 	return slices.Contains(q.Tags, tag)
 }
 
+func isPrimaryRoleTag(tag string) bool {
+	return tag == "primary" || tag == "master" || tag == "leader"
+}
+
+func isReplicaRoleTag(tag string) bool {
+	return tag == "standby" || tag == "replica" || tag == "slave"
+}
+
+func (q *Query) hasPrimaryRoleTag() bool {
+	return slices.ContainsFunc(q.Tags, isPrimaryRoleTag)
+}
+
+func (q *Query) hasReplicaRoleTag() bool {
+	return slices.ContainsFunc(q.Tags, isReplicaRoleTag)
+}
+
 // ColumnList returns columns in their declared order.
 func (q *Query) ColumnList() []*Column {
 	res := make([]*Column, len(q.ColumnNames))

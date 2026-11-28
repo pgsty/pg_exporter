@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,4 +236,123 @@ func TestProbeHealthPgbouncerDoesNotPingAndTreatsNoRowsAsUp(t *testing.T) {
 	if err != nil || !up || recovery || starting {
 		t.Fatalf("ProbeHealth = (up=%v, recovery=%v, starting=%v, err=%v)", up, recovery, starting, err)
 	}
+}
+
+func TestPgBouncerPrecheckRowNoticeAndErrorPaths(t *testing.T) {
+	t.Run("parses row version and replans on change", func(t *testing.T) {
+		versionRow := "PgBouncer 1.24.0"
+		db := openStubDB(t, stubDBOpts{
+			query: func(context.Context, string) (driver.Rows, error) {
+				return &stubRows{columns: []string{"version"}, values: [][]driver.Value{{versionRow}}}, nil
+			},
+		})
+		s := NewServer("postgres://monitor@localhost/pgbouncer", WithServerConnectTimeout(200))
+		s.db = db
+		s.Planned = true
+
+		if err := s.Check(); err != nil {
+			t.Fatalf("first check failed: %v", err)
+		}
+		if !s.UP || s.Version != 12400 || s.Planned {
+			t.Fatalf("unexpected state after version change: up=%v ver=%d planned=%v", s.UP, s.Version, s.Planned)
+		}
+
+		s.Planned = true
+		if err := s.Check(); err != nil {
+			t.Fatalf("second check failed: %v", err)
+		}
+		if !s.Planned {
+			t.Fatal("unchanged version should keep planned state")
+		}
+	})
+
+	t.Run("falls back to NOTICE version on ErrNoRows", func(t *testing.T) {
+		var s *Server
+		db := openStubDB(t, stubDBOpts{
+			query: func(context.Context, string) (driver.Rows, error) {
+				s.noticeMu.Lock()
+				s.lastNotice = "PgBouncer 1.26.1"
+				s.noticeMu.Unlock()
+				return &stubRows{columns: []string{"version"}}, nil
+			},
+		})
+		s = NewServer("postgres://monitor@localhost/pgbouncer", WithServerConnectTimeout(200))
+		s.db = db
+		if err := s.Check(); err != nil {
+			t.Fatalf("notice check failed: %v", err)
+		}
+		if !s.UP || s.Version != 12601 {
+			t.Fatalf("expected version 12601 from NOTICE, got up=%v ver=%d", s.UP, s.Version)
+		}
+	})
+
+	t.Run("unparseable version stays UP and query error marks down", func(t *testing.T) {
+		fail := false
+		db := openStubDB(t, stubDBOpts{
+			query: func(context.Context, string) (driver.Rows, error) {
+				if fail {
+					return nil, errors.New("admin console rejected")
+				}
+				return &stubRows{columns: []string{"version"}, values: [][]driver.Value{{"unparseable"}}}, nil
+			},
+		})
+		s := NewServer("postgres://monitor@localhost/pgbouncer", WithServerConnectTimeout(200))
+		s.db = db
+		if err := s.Check(); err != nil || !s.UP || s.Version != 0 {
+			t.Fatalf("unparseable version: up=%v ver=%d err=%v", s.UP, s.Version, err)
+		}
+		fail = true
+		if err := s.Check(); err == nil || s.UP {
+			t.Fatalf("failed precheck should set UP=false: up=%v err=%v", s.UP, err)
+		}
+	})
+}
+
+func TestServerPlanDeterministicTieBreakAndConcurrentAccess(t *testing.T) {
+	s := NewServer("postgres://monitor@localhost/postgres", WithQueries(map[string]*Query{
+		"zeta":  makeGaugeQuery("zeta", 0),
+		"alpha": makeGaugeQuery("alpha", 0),
+		"mid":   makeGaugeQuery("mid", 0),
+	}))
+	s.Version = 160000
+	s.Plan()
+
+	wantOrder := []string{"alpha", "mid", "zeta"}
+	for i, want := range wantOrder {
+		if s.Collectors[i].Branch != want {
+			t.Fatalf("collector[%d] = %s, want %s", i, s.Collectors[i].Branch, want)
+		}
+	}
+	snap := s.snapshotStats()
+	for i, want := range wantOrder {
+		if snap.queries[i].name != want {
+			t.Fatalf("snapshotStats[%d] = %s, want %s", i, snap.queries[i].name, want)
+		}
+	}
+
+	var wg sync.WaitGroup
+	stop := make(chan struct{})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = s.Name()
+				_ = s.Error()
+				_ = s.Explain()
+				_ = s.Stat()
+				_, _ = s.Compatible(makeGaugeQuery("alpha", 0))
+				_ = s.snapshotStats()
+			}
+		}
+	}()
+	for range 30 {
+		s.Plan()
+		s.ResetStats()
+	}
+	close(stop)
+	wg.Wait()
 }
