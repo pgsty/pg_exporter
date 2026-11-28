@@ -74,6 +74,9 @@ func TestQueryHelpersAndRender(t *testing.T) {
 	if len(labels) != 1 || labels[0] != "db" {
 		t.Fatalf("LabelList = %#v, want [db]", labels)
 	}
+	if got := q.MetricFullName(q.Columns["value"]); got != "sample_val" {
+		t.Fatalf("MetricFullName = %q, want sample_val", got)
+	}
 	if got := q.TimeoutDuration(); got != 1500*time.Millisecond {
 		t.Fatalf("TimeoutDuration = %v, want 1500ms", got)
 	}

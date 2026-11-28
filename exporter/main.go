@@ -3,7 +3,6 @@ package exporter
 import (
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -26,9 +25,6 @@ var (
 	GOOS      = runtime.GOOS
 	GOARCH    = runtime.GOARCH
 )
-
-// Logger is the package logger configured from CLI flags.
-var Logger = slog.Default()
 
 func versionBanner() string {
 	return fmt.Sprintf("pg_exporter %s (built with %s on %s/%s)\n", Version, GoVersion, GOOS, GOARCH)

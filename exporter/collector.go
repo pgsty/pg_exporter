@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,32 +18,10 @@ type predicateCacheEntry struct {
 	pass bool
 }
 
-type histogramMetricDescriptors struct {
-	bucket *prometheus.Desc
-	count  *prometheus.Desc
-	sum    *prometheus.Desc
-}
-
-// histogramAccumulator holds one SQL result-set snapshot for one histogram
-// column and one dynamic label tuple.
-type histogramAccumulator struct {
-	column *Column
-	labels []string
-	counts []uint64 // non-cumulative counts; last element is +Inf
-	count  uint64
-	sum    float64
-}
-
 type resolvedMetric struct {
 	name   string
 	index  int
 	column *Column
-}
-
-var histogramHelpSuffix = map[string]string{
-	"bucket": "cumulative bucket",
-	"count":  "observation count",
-	"sum":    "observation sum",
 }
 
 // Collector holds runtime state of a Query bound to a Server.
@@ -289,7 +265,7 @@ func (q *Collector) executeContext(ctx context.Context) {
 		return
 	}
 
-	pending, err = q.emitHistograms(pending, histograms)
+	pending, err = histograms.emit(q.Query, q.histogramDesc, pending)
 	if err != nil {
 		q.err = err
 		return
@@ -352,14 +328,14 @@ func (q *Collector) scanRows(
 	metrics []resolvedMetric,
 	firstScalar string,
 	pending []prometheus.Metric,
-) ([]prometheus.Metric, map[string]map[string]*histogramAccumulator, error) {
+) ([]prometheus.Metric, *histogramSnapshots, error) {
 	colData := make([]any, nColumn)
 	colArgs := make([]any, nColumn)
 	for i := range colData {
 		colArgs[i] = &colData[i]
 	}
 
-	histograms := make(map[string]map[string]*histogramAccumulator)
+	histograms := newHistogramSnapshots()
 	var seenScalarLabels map[string]struct{}
 	if firstScalar != "" {
 		seenScalarLabels = make(map[string]struct{})
@@ -387,7 +363,7 @@ func (q *Collector) scanRows(
 
 		for _, m := range metrics {
 			if m.column.IsHistogram() {
-				if err := q.observeHistogram(histograms, m, colData[m.index], labelKey, labels); err != nil {
+				if err := histograms.observe(q.Name, m, colData[m.index], labelKey, labels); err != nil {
 					return nil, nil, err
 				}
 				continue
@@ -410,113 +386,6 @@ func (q *Collector) scanRows(
 	return pending, histograms, nil
 }
 
-func (q *Collector) observeHistogram(
-	histograms map[string]map[string]*histogramAccumulator,
-	m resolvedMetric,
-	raw any,
-	labelKey string,
-	labels []string,
-) error {
-	value, present, err := castHistogramFloat64(raw, m.column)
-	if err != nil {
-		return fmt.Errorf("query [%s] histogram column %s.%s: %w", q.Name, q.Name, m.name, err)
-	}
-	if !present {
-		return nil
-	}
-	groups := histograms[m.name]
-	if groups == nil {
-		groups = make(map[string]*histogramAccumulator)
-		histograms[m.name] = groups
-	}
-	acc := groups[labelKey]
-	if acc == nil {
-		acc = &histogramAccumulator{
-			column: m.column,
-			labels: append([]string(nil), labels...),
-			counts: make([]uint64, len(m.column.Bucket)+1),
-		}
-		groups[labelKey] = acc
-	}
-	acc.counts[sort.SearchFloat64s(m.column.Bucket, value)]++
-	acc.count++
-	acc.sum += value
-	if math.IsNaN(acc.sum) || math.IsInf(acc.sum, 0) {
-		return fmt.Errorf("query [%s] histogram column %s.%s: non-finite observation sum", q.Name, q.Name, m.name)
-	}
-	return nil
-}
-
-// emitHistograms appends snapshot histogram groups in config metric order and
-// collision-safe label-key order: finite buckets, +Inf, count, then sum.
-func (q *Collector) emitHistograms(pending []prometheus.Metric, histograms map[string]map[string]*histogramAccumulator) ([]prometheus.Metric, error) {
-	for _, metricName := range q.MetricNames {
-		col := q.Columns[metricName]
-		if col == nil || !col.IsHistogram() {
-			continue
-		}
-		groups := histograms[metricName]
-		keys := make([]string, 0, len(groups))
-		for k := range groups {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			metrics, err := q.histogramMetrics(metricName, groups[k])
-			if err != nil {
-				return nil, fmt.Errorf("query [%s] failed building histogram %s.%s: %w", q.Name, q.Name, metricName, err)
-			}
-			pending = append(pending, metrics...)
-		}
-	}
-	return pending, nil
-}
-
-// histogramMetrics materializes a snapshot histogram as Gauge series because SQL
-// refreshes describe a current population whose bucket/count/sum values may decrease.
-func (q *Collector) histogramMetrics(metricName string, acc *histogramAccumulator) ([]prometheus.Metric, error) {
-	desc, found := q.histogramDesc[metricName]
-	if !found {
-		return nil, fmt.Errorf("missing descriptors")
-	}
-
-	result := make([]prometheus.Metric, 0, len(acc.column.Bucket)+3)
-	bucketLabels := make([]string, len(acc.labels)+1)
-	copy(bucketLabels, acc.labels)
-
-	var cumulative uint64
-	for i, bound := range acc.column.Bucket {
-		cumulative += acc.counts[i]
-		bucketLabels[len(bucketLabels)-1] = strconv.FormatFloat(bound, 'g', -1, 64)
-		m, err := prometheus.NewConstMetric(desc.bucket, prometheus.GaugeValue, float64(cumulative), bucketLabels...)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, m)
-	}
-
-	cumulative += acc.counts[len(acc.column.Bucket)]
-	bucketLabels[len(bucketLabels)-1] = "+Inf"
-	m, err := prometheus.NewConstMetric(desc.bucket, prometheus.GaugeValue, float64(cumulative), bucketLabels...)
-	if err != nil {
-		return nil, err
-	}
-	result = append(result, m)
-
-	m, err = prometheus.NewConstMetric(desc.count, prometheus.GaugeValue, float64(acc.count), acc.labels...)
-	if err != nil {
-		return nil, err
-	}
-	result = append(result, m)
-
-	m, err = prometheus.NewConstMetric(desc.sum, prometheus.GaugeValue, acc.sum, acc.labels...)
-	if err != nil {
-		return nil, err
-	}
-	result = append(result, m)
-	return result, nil
-}
-
 func (q *Collector) makeDescMap() {
 	descriptors := make(map[string]*prometheus.Desc)
 	histDesc := make(map[string]histogramMetricDescriptors)
@@ -524,29 +393,13 @@ func (q *Collector) makeDescMap() {
 
 	for _, metricName := range q.MetricNames {
 		col := q.Columns[metricName]
-		promName := fmt.Sprintf("%s_%s", q.Name, col.EffectiveName())
+		promName := q.MetricFullName(col)
 		if col.IsHistogram() {
-			bucketLabels := append(append([]string(nil), labelNames...), "le")
-			histDesc[metricName] = histogramMetricDescriptors{
-				bucket: prometheus.NewDesc(promName+"_bucket", histogramHelp(col.Desc, "bucket"), bucketLabels, q.Server.labels),
-				count:  prometheus.NewDesc(promName+"_count", histogramHelp(col.Desc, "count"), labelNames, q.Server.labels),
-				sum:    prometheus.NewDesc(promName+"_sum", histogramHelp(col.Desc, "sum"), labelNames, q.Server.labels),
-			}
+			histDesc[metricName] = buildHistogramDescriptors(promName, col.Desc, labelNames, q.Server.labels)
 			continue
 		}
 		descriptors[col.Name] = prometheus.NewDesc(promName, col.Desc, labelNames, q.Server.labels)
 	}
 	q.descriptors = descriptors
 	q.histogramDesc = histDesc
-}
-
-func histogramHelp(description, component string) string {
-	suffix := histogramHelpSuffix[component]
-	if suffix == "" {
-		suffix = component
-	}
-	if description == "" {
-		return suffix
-	}
-	return fmt.Sprintf("%s (%s)", description, suffix)
 }

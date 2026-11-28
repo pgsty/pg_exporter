@@ -176,8 +176,8 @@ func validateQueryNames(branch string, q *Query) error {
 		if err := validatePromLabelName(lbl); err != nil {
 			return fmt.Errorf("query %q label %q: %w", branch, lbl, err)
 		}
-		if hasHistogram && lbl == "le" {
-			return fmt.Errorf("query %q label %q conflicts with generated Histogram bucket label %q", branch, lbl, "le")
+		if hasHistogram && lbl == histogramBucketLabel {
+			return fmt.Errorf("query %q label %q conflicts with generated Histogram bucket label %q", branch, lbl, histogramBucketLabel)
 		}
 		if seenLabels[lbl] {
 			return fmt.Errorf("query %q has duplicate label name %q", branch, lbl)
@@ -193,13 +193,13 @@ func validateQueryNames(branch string, q *Query) error {
 		if c == nil {
 			return fmt.Errorf("query %q missing metric column %q", branch, metricColName)
 		}
-		metricName := fmt.Sprintf("%s_%s", q.Name, c.EffectiveName())
+		metricName := q.MetricFullName(c)
 		if err := validatePromMetricName(metricName); err != nil {
 			return fmt.Errorf("query %q metric %q: %w", branch, metricName, err)
 		}
 		familyNames := []string{metricName}
 		if c.IsHistogram() {
-			familyNames = append(familyNames, metricName+"_bucket", metricName+"_count", metricName+"_sum")
+			familyNames = append(familyNames, histogramFamilyNames(metricName)...)
 		}
 		for _, familyName := range familyNames {
 			if err := validatePromMetricName(familyName); err != nil {
@@ -218,23 +218,6 @@ func validDurationSeconds(seconds float64) bool {
 	// Negative finite timeouts disable the deadline and are never converted.
 	// The float64 representation of MaxInt64 rounds up, so equality is unsafe.
 	return !math.IsNaN(seconds) && !math.IsInf(seconds, 0) && seconds < float64(math.MaxInt64)/float64(time.Second)
-}
-
-// validateHistogramBuckets validates finite, strictly increasing inclusive upper bounds.
-// The +Inf bucket is generated at collection time and must not appear in configuration.
-func validateHistogramBuckets(buckets []float64) error {
-	if len(buckets) == 0 {
-		return fmt.Errorf("HISTOGRAM requires at least one bucket")
-	}
-	for i, bucket := range buckets {
-		if math.IsNaN(bucket) || math.IsInf(bucket, 0) {
-			return fmt.Errorf("HISTOGRAM bucket[%d] must be finite, got %v", i, bucket)
-		}
-		if i > 0 && bucket <= buckets[i-1] {
-			return fmt.Errorf("HISTOGRAM buckets must be strictly increasing: bucket[%d]=%v follows %v", i, bucket, buckets[i-1])
-		}
-	}
-	return nil
 }
 
 // FinalizeQueries sets query source metadata and normalizes timeout defaults.
@@ -407,8 +390,8 @@ func validateConstLabelConflicts(constLabels prometheus.Labels, queries map[stri
 		if q == nil {
 			continue
 		}
-		if _, exists := constLabels["le"]; exists && q.HasHistogram() {
-			return fmt.Errorf("const label %q conflicts with query %q (name=%q) generated Histogram bucket label %q", "le", branch, q.Name, "le")
+		if _, exists := constLabels[histogramBucketLabel]; exists && q.HasHistogram() {
+			return fmt.Errorf("const label %q conflicts with query %q (name=%q) generated Histogram bucket label %q", histogramBucketLabel, branch, q.Name, histogramBucketLabel)
 		}
 		for _, lbl := range q.LabelList() {
 			if _, exists := constLabels[lbl]; exists {
@@ -417,4 +400,58 @@ func validateConstLabelConflicts(constLabels prometheus.Labels, queries map[stri
 		}
 	}
 	return nil
+}
+
+// parseConstLabels parses a comma-separated list of key=value constant labels.
+func parseConstLabels(s string) prometheus.Labels {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	labels := make(prometheus.Labels)
+	for _, p := range strings.Split(s, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+		if !ok {
+			logErrorf(`malformed labels format %q, should be "key=value"`, p)
+			continue
+		}
+		key, val := strings.TrimSpace(k), strings.TrimSpace(v)
+		if key == "" || val == "" {
+			continue
+		}
+		if err := validatePromLabelName(key); err != nil {
+			logWarnf("skip invalid const label name %q: %v", key, err)
+			continue
+		}
+		labels[key] = val
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	return labels
+}
+
+// parseCSV splits a comma-separated list into trimmed non-empty elements.
+func parseCSV(s string) []string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	var items []string
+	for _, p := range strings.Split(s, ",") {
+		if item := strings.TrimSpace(p); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+// parseCSVSet converts a comma-separated list into a lookup set.
+func parseCSVSet(s string) map[string]bool {
+	items := parseCSV(s)
+	set := make(map[string]bool, len(items))
+	for _, item := range items {
+		set[item] = true
+	}
+	return set
 }

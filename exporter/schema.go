@@ -211,6 +211,11 @@ func (q *Query) LabelList() []string {
 	return labels
 }
 
+// MetricFullName returns the Prometheus metric base name `<query.Name>_<column.EffectiveName()>`.
+func (q *Query) MetricFullName(c *Column) string {
+	return fmt.Sprintf("%s_%s", q.Name, c.EffectiveName())
+}
+
 // HasHistogram reports whether this query defines at least one HISTOGRAM column.
 func (q *Query) HasHistogram() bool {
 	for _, name := range q.MetricNames {

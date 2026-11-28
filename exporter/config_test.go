@@ -476,3 +476,33 @@ activity_hist:
 		}
 	})
 }
+
+func TestParseCSV(t *testing.T) {
+	if got := parseCSV(""); got != nil {
+		t.Fatalf("parseCSV empty = %v, want nil", got)
+	}
+	if got := parseCSV(" a, b,, c , "); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
+		t.Fatalf("parseCSV result = %#v, want [a b c]", got)
+	}
+	set := parseCSVSet("a, b")
+	if !set["a"] || !set["b"] || len(set) != 2 {
+		t.Fatalf("parseCSVSet = %#v", set)
+	}
+}
+
+func TestParseConstLabels(t *testing.T) {
+	if got := parseConstLabels(""); got != nil {
+		t.Fatalf("parseConstLabels empty = %v, want nil", got)
+	}
+	labels := parseConstLabels("env=prod,region=us-east-1")
+	if labels["env"] != "prod" || labels["region"] != "us-east-1" {
+		t.Fatalf("parseConstLabels valid result = %v", labels)
+	}
+	if got := parseConstLabels("token=a=b=c")["token"]; got != "a=b=c" {
+		t.Fatalf("parseConstLabels should preserve '=' in value, got %q", got)
+	}
+	labels = parseConstLabels("bad,noeq=,=noval,__reserved=1,ok=1")
+	if len(labels) != 1 || labels["ok"] != "1" {
+		t.Fatalf("parseConstLabels malformed handling = %v", labels)
+	}
+}

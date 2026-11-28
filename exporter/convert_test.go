@@ -2,40 +2,9 @@ package exporter
 
 import (
 	"math"
-	"reflect"
 	"testing"
 	"time"
 )
-
-func TestParseCSV(t *testing.T) {
-	if got := parseCSV(""); got != nil {
-		t.Fatalf("parseCSV empty = %v, want nil", got)
-	}
-	if got := parseCSV(" a, b,, c , "); !reflect.DeepEqual(got, []string{"a", "b", "c"}) {
-		t.Fatalf("parseCSV result = %#v, want [a b c]", got)
-	}
-	set := parseCSVSet("a, b")
-	if !set["a"] || !set["b"] || len(set) != 2 {
-		t.Fatalf("parseCSVSet = %#v", set)
-	}
-}
-
-func TestParseConstLabels(t *testing.T) {
-	if got := parseConstLabels(""); got != nil {
-		t.Fatalf("parseConstLabels empty = %v, want nil", got)
-	}
-	labels := parseConstLabels("env=prod,region=us-east-1")
-	if labels["env"] != "prod" || labels["region"] != "us-east-1" {
-		t.Fatalf("parseConstLabels valid result = %v", labels)
-	}
-	if got := parseConstLabels("token=a=b=c")["token"]; got != "a=b=c" {
-		t.Fatalf("parseConstLabels should preserve '=' in value, got %q", got)
-	}
-	labels = parseConstLabels("bad,noeq=,=noval,ok=1")
-	if len(labels) != 1 || labels["ok"] != "1" {
-		t.Fatalf("parseConstLabels malformed handling = %v", labels)
-	}
-}
 
 func TestCastFloat64(t *testing.T) {
 	now := time.Unix(1700000000, 0)
@@ -108,25 +77,16 @@ func TestCastString(t *testing.T) {
 	if got := castString(nil); got != "" {
 		t.Fatalf("nil cast = %q, want empty", got)
 	}
+	if got := castString(struct{}{}); got != "" {
+		t.Fatalf("unknown cast = %q, want empty", got)
+	}
 }
 
-func TestConfigureLoggerAndNilFallback(t *testing.T) {
-	if l := configureLogger("debug", "json"); l == nil {
-		t.Fatal("configureLogger returned nil for valid json format")
+func TestEncodeLabelTupleCollisionFree(t *testing.T) {
+	if k1, k2 := encodeLabelTuple([]string{"a", "bc"}), encodeLabelTuple([]string{"ab", "c"}); k1 == k2 {
+		t.Fatalf("label tuples collided: %q", k1)
 	}
-	if l := configureLogger("bad-level", "logfmt"); l == nil {
-		t.Fatal("configureLogger returned nil for fallback level")
+	if k1, k2 := encodeLabelTuple([]string{"a:b", "c"}), encodeLabelTuple([]string{"a", "b:c"}); k1 == k2 {
+		t.Fatalf("colon label tuples collided: %q", k1)
 	}
-	if l := configureLogger("info", "unknown-format"); l == nil {
-		t.Fatal("configureLogger returned nil for unknown format fallback")
-	}
-
-	origin := Logger
-	Logger = nil
-	t.Cleanup(func() { Logger = origin })
-
-	logDebugf("debug %d", 1)
-	logInfof("info %d", 1)
-	logWarnf("warn %d", 1)
-	logErrorf("error %d", 1)
 }
