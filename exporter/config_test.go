@@ -147,14 +147,7 @@ func TestLoadConfigDirectory(t *testing.T) {
 			}
 			t.Fatal(err)
 		}
-		origWD, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chdir(parent); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chdir(origWD) })
+		t.Chdir(parent)
 
 		queries, err := LoadConfig("conf")
 		if err != nil {

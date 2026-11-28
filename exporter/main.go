@@ -62,7 +62,7 @@ func clearLibPQEnvironment() {
 func renderDryRun(configPath string, w io.Writer) error {
 	configs, err := LoadConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("fail loading config %s: %w", configPath, err)
+		return fmt.Errorf("fail loading config %s, %w", configPath, err) // v1.6 wording
 	}
 
 	queries := make([]*Query, 0, len(configs))

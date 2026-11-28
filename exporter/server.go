@@ -126,6 +126,11 @@ func (s *Server) collectorScrapeParams() (scrapeBegin time.Time, disableCache bo
 	return s.scrapeBegin, s.DisableCache, s.Database
 }
 
+// takePendingDBChangesLocked hands the database change set recorded by the
+// precheck to Check/collect, which invoke the callback only after releasing
+// s.lock. Change sets therefore apply in scrape order only because those
+// callers are serialized: the startup Check runs before the Exporter is
+// shared, and every later collect runs under Exporter.lock.
 func (s *Server) takePendingDBChangesLocked() (map[string]bool, func(map[string]bool)) {
 	changes := s.pendingDBChanges
 	s.pendingDBChanges = nil
@@ -748,21 +753,30 @@ func (s *Server) collectQueries(ctx context.Context, ch chan<- prometheus.Metric
 		if query.Fatal != fatal {
 			continue
 		}
-		if err := s.executeQuery(ctx, query, ch); err != nil {
-			if fatal {
-				logErrorf("query [%s] error: %s", query.Name, err)
-				return err
-			}
-			logWarnf("query [%s] error skipped: %s", query.Name, err)
+		executed, err := s.executeQuery(ctx, query, ch)
+		if err == nil {
+			continue
 		}
+		if !executed {
+			// Canceled before this collector ran: end the pass without a
+			// query-level log; the caller reports the interrupted pass at INFO.
+			return err
+		}
+		if fatal {
+			logErrorf("query [%s] error: %s", query.Name, err)
+			return err
+		}
+		logWarnf("query [%s] error skipped: %s", query.Name, err)
 	}
 	return nil
 }
 
-func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- prometheus.Metric) error {
+// executeQuery runs one collector and records its stats. executed is false
+// when the context was already done, in which case nothing is recorded.
+func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- prometheus.Metric) (executed bool, err error) {
 	out := query.collectWithParams(ctx, ch, s.scrapeBegin, s.DisableCache, s.Database)
 	if !out.executed {
-		return out.err
+		return false, out.err
 	}
 	if s.queryStats == nil {
 		s.queryStats = make(map[string]*queryStat)
@@ -779,7 +793,7 @@ func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- p
 
 	if out.err != nil {
 		st.errorCount++
-		return out.err
+		return true, out.err
 	}
 	if out.cacheHit {
 		st.hitCount++
@@ -787,7 +801,7 @@ func (s *Server) executeQuery(ctx context.Context, query *Collector, ch chan<- p
 	if st.hasPredicate && out.predicateSkipped {
 		st.predicateSkipCount++
 	}
-	return nil
+	return true, nil
 }
 
 func (s *Server) HasTag(tag string) bool { return slices.Contains(s.Tags, tag) }
@@ -806,7 +820,6 @@ func (s *Server) Uptime() float64 { return time.Since(s.serverInit).Seconds() }
 func NewServer(dsn string, opts ...ServerOpt) *Server {
 	s := &Server{
 		dsn:        dsn,
-		MaxConn:    1,
 		Databases:  make(map[string]bool, 1),
 		serverInit: time.Now(),
 	}

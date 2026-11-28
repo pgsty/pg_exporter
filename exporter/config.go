@@ -35,12 +35,20 @@ func resolveConfigPath(cliPath string, getenv func(string) string, stat func(str
 }
 
 // loadConfigReader reads, parses, and finalizes YAML query definitions from r.
+// Error prefixes match the v1.6 WithConfigReader messages.
 func loadConfigReader(r io.Reader) (map[string]*Query, error) {
 	b, err := io.ReadAll(r)
 	if err != nil {
-		return nil, fmt.Errorf("fail reading config: %w", err)
+		return nil, fmt.Errorf("fail reading config file: %w", err)
 	}
-	return parseAndFinalizeQueries(b, "<reader>")
+	queries, err := ParseConfig(b)
+	if err != nil {
+		return nil, fmt.Errorf("fail parsing config file: %w", err)
+	}
+	if err := FinalizeQueries(queries, "<reader>"); err != nil {
+		return nil, fmt.Errorf("fail finalizing config: %w", err)
+	}
+	return queries, nil
 }
 
 func parseAndFinalizeQueries(content []byte, source string) (map[string]*Query, error) {

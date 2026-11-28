@@ -234,8 +234,7 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 		primary.Collectors = []*Collector{makeCachedCollectorForServer(primary, "q_primary", 1)}
 		primary.ResetStats()
 
-		extra := NewServer("postgresql://u:p@localhost:5432/otherdb")
-		extra.Forked = true
+		extra := NewServer("postgresql://u:p@localhost:5432/otherdb", withForked(true))
 		extra.beforeScrape = func(_ context.Context, s *Server) error { s.UP, s.Version = true, 160000; return nil }
 		extra.Planned = true
 		extra.Collectors = []*Collector{makeCachedCollectorForServer(extra, "q_extra", 2)}

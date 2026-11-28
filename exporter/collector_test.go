@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -369,8 +370,8 @@ func TestCanceledEntryDoesNotReplayStaleCollectorStats(t *testing.T) {
 	s.ResetStats()
 
 	ch := make(chan prometheus.Metric, 4)
-	if err := s.executeQuery(context.Background(), c, ch); err == nil {
-		t.Fatal("expected first execution error")
+	if executed, err := s.executeQuery(context.Background(), c, ch); !executed || err == nil {
+		t.Fatalf("first execution: executed=%v err=%v, want executed with error", executed, err)
 	}
 	if s.queryStats[q.Name].totalCount != 1 || s.queryStats[q.Name].errorCount != 1 {
 		t.Fatalf("first execution stats = %+v", s.queryStats[q.Name])
@@ -378,10 +379,53 @@ func TestCanceledEntryDoesNotReplayStaleCollectorStats(t *testing.T) {
 
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := s.executeQuery(canceled, c, ch); !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled entry err = %v, want context.Canceled", err)
+	if executed, err := s.executeQuery(canceled, c, ch); executed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled entry executed=%v err=%v, want not executed with context.Canceled", executed, err)
 	}
 	if s.queryStats[q.Name].totalCount != 1 || s.queryStats[q.Name].errorCount != 1 {
 		t.Fatalf("canceled entry must not mutate stats: %+v", s.queryStats[q.Name])
+	}
+}
+
+// cancelAfterFirstErrCtx reports no error on its first Err() call and
+// context.Canceled afterwards, deterministically hitting the window where a
+// pass sees a live context but the collector itself sees it canceled.
+type cancelAfterFirstErrCtx struct {
+	context.Context
+	calls atomic.Int32
+}
+
+func (c *cancelAfterFirstErrCtx) Err() error {
+	if c.calls.Add(1) == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestCollectQueriesDoesNotLogCollectorCanceledBeforeRun(t *testing.T) {
+	var logs bytes.Buffer
+	origin := currentLogger()
+	SetLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { SetLogger(origin) })
+
+	for _, fatal := range []bool{true, false} {
+		logs.Reset()
+		q := makeTestQuery("canceled_entry", []string{"datname"}, map[string]*Column{"value": {Name: "value", Usage: GAUGE}}, []string{"value"})
+		q.Fatal = fatal
+		c := newStubErrorCollector(t, q, errors.New("must not run"))
+		s := c.Server
+		s.Collectors = []*Collector{c}
+		s.ResetStats()
+
+		ctx := &cancelAfterFirstErrCtx{Context: context.Background()}
+		if err := s.collectQueries(ctx, make(chan prometheus.Metric, 4), fatal); !errors.Is(err, context.Canceled) {
+			t.Fatalf("fatal=%v: collectQueries err = %v, want context.Canceled", fatal, err)
+		}
+		if logs.Len() != 0 {
+			t.Fatalf("fatal=%v: collector canceled before running must not log at WARN/ERROR: %s", fatal, logs.String())
+		}
+		if st := s.queryStats[q.Name]; st != nil && st.totalCount != 0 {
+			t.Fatalf("fatal=%v: unexecuted collector recorded stats: %+v", fatal, st)
+		}
 	}
 }

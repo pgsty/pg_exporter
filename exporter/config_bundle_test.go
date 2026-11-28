@@ -434,10 +434,9 @@ func TestConfigNoCrossCollectorMetricCollisions(t *testing.T) {
 					if pgbouncer {
 						dsn = "postgres://monitor@localhost/pgbouncer"
 					}
-					s := NewServer(dsn, WithQueries(queries), WithServerTags(tags))
+					s := NewServer(dsn, WithQueries(queries), WithServerTags(tags), withForked(forked))
 					s.Version = ver
 					s.Recovery = recovery
-					s.Forked = forked
 					s.Extensions = exts
 					s.Namespaces = schemas
 					s.Plan()
@@ -480,6 +479,9 @@ func TestConfigNoCrossCollectorMetricCollisions(t *testing.T) {
 	})
 }
 
+// TestREADMEBundleCountsMatchConfig is a documentation-sync gate: it fails
+// when README.md prose quoting bundle counts drifts from config/. Rewording
+// those sentences requires updating the snippets below as well.
 func TestREADMEBundleCountsMatchConfig(t *testing.T) {
 	root := repoRootDir(t)
 	configDir := filepath.Join(root, "config")

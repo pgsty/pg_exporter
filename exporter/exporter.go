@@ -237,7 +237,8 @@ func (e *Exporter) setupInternalMetrics() {
 /* ================ Auto-Discovery ================ */
 
 // OnDatabaseChange spawns or tears down peripheral database Servers when the
-// primary cluster's database list changes. Called without primary Server.lock held.
+// primary cluster's database list changes. Called without primary Server.lock
+// held; callers serialize invocations (see takePendingDBChangesLocked).
 func (e *Exporter) OnDatabaseChange(change map[string]bool) {
 	names := make([]string, 0, len(change))
 	for dbname := range change {
