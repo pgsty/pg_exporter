@@ -11,7 +11,6 @@ import (
 	pathpkg "path"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -20,36 +19,6 @@ import (
 )
 
 const httpWriteTimeout = 30 * time.Second
-
-// collectionLock is a zero-value-ready mutex with cancelable acquisition for
-// HTTP callers. Collection, reload, and close serialize through the same lock.
-type collectionLock struct {
-	once  sync.Once
-	token chan struct{}
-}
-
-func (l *collectionLock) Lock() {
-	_ = l.LockContext(context.Background())
-}
-
-func (l *collectionLock) LockContext(ctx context.Context) error {
-	l.once.Do(func() { l.token = make(chan struct{}, 1) })
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	select {
-	case l.token <- struct{}{}:
-		if err := ctx.Err(); err != nil {
-			l.Unlock()
-			return err
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-func (l *collectionLock) Unlock() { <-l.token }
 
 type requestCollector struct {
 	*Exporter
@@ -186,39 +155,30 @@ func (e *Exporter) StatFunc(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte(e.Stat()))
 }
 
-// writeHealth reads the atomic health snapshot once and derives both HTTP
-// status code and body from that single value.
-func (e *Exporter) writeHealth(w http.ResponseWriter, requireState int32) {
+// writeHealth reads the atomic health snapshot once via healthMonitor and writes
+// both HTTP status code and body derived from that single observation.
+func (e *Exporter) writeHealth(w http.ResponseWriter, req healthRequirement) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	if e == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("unknown"))
+		_, _ = io.WriteString(w, healthStatusUnknown.String())
 		return
 	}
-	state := e.healthStatus.Load()
-	status := healthStatusText(state)
-	code := http.StatusServiceUnavailable
-	if state == healthStatusPrimary || state == healthStatusReplica {
-		if requireState == 0 || state == requireState {
-			code = http.StatusOK
-		} else {
-			code = http.StatusNotFound
-		}
-	}
+	code, status := e.health.evaluate(req)
 	w.WriteHeader(code)
-	_, _ = w.Write([]byte(status))
+	_, _ = io.WriteString(w, status)
 }
 
 func (e *Exporter) UpCheckFunc(w http.ResponseWriter, _ *http.Request) {
-	e.writeHealth(w, 0)
+	e.writeHealth(w, healthRequireAnyUp)
 }
 
 func (e *Exporter) PrimaryCheckFunc(w http.ResponseWriter, _ *http.Request) {
-	e.writeHealth(w, healthStatusPrimary)
+	e.writeHealth(w, healthRequirePrimary)
 }
 
 func (e *Exporter) ReplicaCheckFunc(w http.ResponseWriter, _ *http.Request) {
-	e.writeHealth(w, healthStatusReplica)
+	e.writeHealth(w, healthRequireReplica)
 }
 
 func (e *Exporter) ReloadFunc(w http.ResponseWriter, r *http.Request) {

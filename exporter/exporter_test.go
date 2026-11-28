@@ -496,19 +496,61 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 	})
 
 	t.Run("server discovery lifecycle helpers", func(t *testing.T) {
+		var replacedClosed, removedClosed atomic.Bool
 		e := &Exporter{
-			dsn:     "postgresql://user:pass@localhost:5432/postgres?sslmode=disable",
-			servers: map[string]*Server{},
-			queries: map[string]*Query{"q": makeGaugeQuery("q", 1)},
+			dsn:             "postgresql://user:pass@localhost:5432/postgres?sslmode=disable",
+			server:          &Server{Database: "postgres"},
+			servers:         map[string]*Server{},
+			queries:         map[string]*Query{"q": makeGaugeQuery("q", 1)},
+			excludeDatabase: map[string]bool{"excluded_db": true},
+			includeDatabase: map[string]bool{"alpha": true, "zeta": true},
 		}
-		e.CreateServer("db1")
+
+		// OnDatabaseChange honors primary skip, exclude list, and include list.
+		e.OnDatabaseChange(map[string]bool{
+			"postgres":    true,
+			"excluded_db": true,
+			"ignored_db":  true,
+			"zeta":        true,
+			"alpha":       true,
+		})
 		snap := e.IterateServer()
-		if len(snap) != 1 || !snap[0].Forked {
-			t.Fatalf("unexpected CreateServer snapshot: %+v", snap)
+		if len(snap) != 2 || snap[0].Database != "alpha" || snap[1].Database != "zeta" || !snap[0].Forked || !snap[1].Forked {
+			t.Fatalf("unexpected IterateServer order/state: %+v", snap)
 		}
-		e.RemoveServer("db1")
-		if len(e.servers) != 0 {
-			t.Fatalf("RemoveServer left %d servers", len(e.servers))
+
+		// Attach stub DBs so replacement and removal exercise tracked async closes.
+		alphaDB := openStubDB(t, stubDBOpts{onClose: func() { replacedClosed.Store(true) }})
+		if err := alphaDB.PingContext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		snap[0].db = alphaDB
+
+		zetaDB := openStubDB(t, stubDBOpts{onClose: func() { removedClosed.Store(true) }})
+		if err := zetaDB.PingContext(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		snap[1].db = zetaDB
+
+		// Replacing alpha and removing zeta closes old pools asynchronously, waited by Close().
+		e.CreateServer("alpha")
+		e.OnDatabaseChange(map[string]bool{"zeta": false})
+		if len(e.IterateServer()) != 1 {
+			t.Fatalf("expected 1 peripheral server after removal, got %d", len(e.IterateServer()))
+		}
+		e.Close()
+		if !replacedClosed.Load() || !removedClosed.Load() {
+			t.Fatalf("Close did not await async teardowns: replaced=%v removed=%v", replacedClosed.Load(), removedClosed.Load())
+		}
+
+		// Invalid base DSN must not register a broken server.
+		bad := &Exporter{dsn: "not-a-valid-dsn"}
+		bad.CreateServer("app")
+		if len(bad.IterateServer()) != 0 {
+			t.Fatalf("invalid base DSN unexpectedly installed server")
+		}
+		if bad.Explain() != "" || bad.Stat() != "" {
+			t.Fatalf("nil-server Explain/Stat should return empty string")
 		}
 	})
 }

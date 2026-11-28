@@ -5,20 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-const (
-	healthStatusUnknown int32 = iota
-	healthStatusDown
-	healthStatusStarting
-	healthStatusPrimary
-	healthStatusReplica
-)
+// collectionLock is a zero-value-ready mutex with cancelable acquisition for
+// HTTP callers. Collection, reload, and close serialize through the same lock.
+type collectionLock struct {
+	once  sync.Once
+	token chan struct{}
+}
+
+func (l *collectionLock) Lock() {
+	_ = l.LockContext(context.Background())
+}
+
+func (l *collectionLock) LockContext(ctx context.Context) error {
+	l.once.Do(func() { l.token = make(chan struct{}, 1) })
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case l.token <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			l.Unlock()
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *collectionLock) Unlock() { <-l.token }
 
 // Exporter coordinates scraping, auto-discovery, configuration reload, and
 // independent health probing across a primary target and discovered databases.
@@ -39,137 +61,62 @@ type Exporter struct {
 	namespace       string
 	connectTimeout  int
 
-	// runtime state
+	// runtime state (lock order: reloadMu -> lock -> sLock -> server.lock)
 	reloadMu    sync.Mutex         // serializes Reload config reads and swaps without blocking scrapes during I/O
 	lock        collectionLock     // serializes collection, reload, and close
 	server      *Server            // primary server
-	sLock       sync.RWMutex       // guards peripheral servers map
+	sLock       sync.RWMutex       // guards peripheral servers map and queries reference
 	servers     map[string]*Server // auto-discovered peripheral databases
 	queries     map[string]*Query
+	closingWG   sync.WaitGroup // tracks async close of removed/replaced peripheral servers
 	scrapeBegin time.Time
 	scrapeDone  time.Time
 	metrics     *internalMetrics
-
-	// lock-free health snapshot published only by serialized probes after startup
-	healthStatus    atomic.Int32
-	healthProbeLock sync.Mutex
-	healthLoopLock  sync.Mutex
-	healthLoopStop  chan struct{}
-	healthLoopDone  chan struct{}
+	health      healthMonitor
 }
 
 /* ================ Health State & Probe Loop ================ */
 
-func (e *Exporter) Up() bool {
-	status := e.healthStatus.Load()
-	return status == healthStatusPrimary || status == healthStatusReplica
-}
-
-func (e *Exporter) Recovery() bool {
-	return e.healthStatus.Load() == healthStatusReplica
-}
-
-func (e *Exporter) Status() string {
-	return healthStatusText(e.healthStatus.Load())
-}
-
-func healthStatusText(status int32) string {
-	switch status {
-	case healthStatusPrimary:
-		return "primary"
-	case healthStatusReplica:
-		return "replica"
-	case healthStatusStarting:
-		return "starting"
-	case healthStatusDown:
-		return "down"
-	default:
-		return "unknown"
-	}
-}
+func (e *Exporter) Up() bool       { return e.health.up() }
+func (e *Exporter) Recovery() bool { return e.health.recovery() }
+func (e *Exporter) Status() string { return e.health.text() }
 
 func (e *Exporter) updateHealthState(up, recovery bool) {
-	e.updateHealthStateWithStartup(up, recovery, false)
+	e.health.set(up, recovery, false)
 }
 
 func (e *Exporter) updateHealthStateWithStartup(up, recovery, starting bool) {
-	status := healthStatusDown
-	if starting {
-		status = healthStatusStarting
-	} else if up {
-		status = healthStatusPrimary
-		if recovery {
-			status = healthStatusReplica
-		}
-	}
-	e.healthStatus.Store(status)
+	e.health.set(up, recovery, starting)
 }
 
 func (e *Exporter) updateHealthStateFromServer() {
 	if e.server == nil {
-		e.healthStatus.Store(healthStatusUnknown)
+		e.health.reset()
 		return
 	}
 	e.server.lock.RLock()
 	up, recovery := e.server.UP, e.server.Recovery
 	e.server.lock.RUnlock()
-	e.updateHealthState(up, recovery)
+	e.health.set(up, recovery, false)
 }
 
 func (e *Exporter) probeAndUpdateHealthState() error {
-	e.healthProbeLock.Lock()
-	defer e.healthProbeLock.Unlock()
 	if e.server == nil {
-		e.healthStatus.Store(healthStatusUnknown)
+		e.health.reset()
 		return errors.New("primary server is nil")
 	}
-	up, recovery, starting, err := e.server.ProbeHealth()
-	e.updateHealthStateWithStartup(up, recovery, starting)
-	return err
+	return e.health.probe(e.server.ProbeHealth)
 }
 
 func (e *Exporter) startHealthLoop() {
-	e.healthLoopLock.Lock()
-	if e.healthLoopStop != nil {
-		e.healthLoopLock.Unlock()
+	if e.server == nil {
 		return
 	}
-	stopCh, doneCh := make(chan struct{}), make(chan struct{})
-	e.healthLoopStop, e.healthLoopDone = stopCh, doneCh
-	e.healthLoopLock.Unlock()
-
-	go func() {
-		defer close(doneCh)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-
-		// Decoupled 1s probe loop: HTTP health checks stay lock-free and never
-		// wait on slow or failing /metrics scrapes.
-		_ = e.probeAndUpdateHealthState()
-		for {
-			select {
-			case <-stopCh:
-				return
-			case <-ticker.C:
-				_ = e.probeAndUpdateHealthState()
-			}
-		}
-	}()
+	e.health.start(e.server.ProbeHealth)
 }
 
 func (e *Exporter) stopHealthLoop() {
-	e.healthLoopLock.Lock()
-	stopCh, doneCh := e.healthLoopStop, e.healthLoopDone
-	e.healthLoopStop, e.healthLoopDone = nil, nil
-	e.healthLoopLock.Unlock()
-
-	if stopCh == nil {
-		return
-	}
-	close(stopCh)
-	if doneCh != nil {
-		<-doneCh
-	}
+	e.health.stop()
 }
 
 /* ================ Collection & Lifecycle ================ */
@@ -218,10 +165,18 @@ func (e *Exporter) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 	e.metrics.collect(ch, e.allServers())
 }
 
-func (e *Exporter) Explain() string { return e.server.Explain() }
+func (e *Exporter) Explain() string {
+	if e == nil || e.server == nil {
+		return ""
+	}
+	return e.server.Explain()
+}
 
 func (e *Exporter) Stat() string {
 	logDebugf("stats invoked")
+	if e == nil || e.server == nil {
+		return ""
+	}
 	return e.server.Stat()
 }
 
@@ -245,7 +200,10 @@ func (e *Exporter) Reload() error {
 	e.lock.Lock()
 	defer e.lock.Unlock()
 
+	e.sLock.Lock()
 	e.queries = queries
+	e.sLock.Unlock()
+
 	for _, s := range e.allServers() {
 		if s != nil {
 			s.ResetQueries(queries)
@@ -255,12 +213,11 @@ func (e *Exporter) Reload() error {
 	return nil
 }
 
-// Close stops background probing and closes all database pools.
+// Close stops background probing, closes all database pools, and waits for any
+// asynchronous peripheral server teardowns to finish.
 func (e *Exporter) Close() {
 	e.stopHealthLoop()
 	e.lock.Lock()
-	defer e.lock.Unlock()
-
 	for _, srv := range e.allServers() {
 		if srv == nil {
 			continue
@@ -269,6 +226,8 @@ func (e *Exporter) Close() {
 			logErrorf("fail closing server %s: %s", srv.Name(), err.Error())
 		}
 	}
+	e.lock.Unlock()
+	e.closingWG.Wait()
 	logInfof("pg exporter closed")
 }
 
@@ -281,7 +240,7 @@ func (e *Exporter) setupInternalMetrics() {
 		}
 	}
 	e.metrics = newInternalMetrics(e.namespace, e.constLabels)
-	e.healthStatus.Store(healthStatusUnknown)
+	e.health.reset()
 }
 
 /* ================ Auto-Discovery ================ */
@@ -289,12 +248,19 @@ func (e *Exporter) setupInternalMetrics() {
 // OnDatabaseChange spawns or tears down peripheral database Servers when the
 // primary cluster's database list changes.
 func (e *Exporter) OnDatabaseChange(change map[string]bool) {
-	for dbname, add := range change {
+	names := make([]string, 0, len(change))
+	for dbname := range change {
+		names = append(names, dbname)
+	}
+	slices.Sort(names)
+
+	for _, dbname := range names {
+		add := change[dbname]
 		verb := "del"
 		if add {
 			verb = "add"
 		}
-		if dbname == e.server.Database {
+		if e.server != nil && dbname == e.server.Database {
 			continue
 		}
 		if e.excludeDatabase[dbname] {
@@ -316,10 +282,20 @@ func (e *Exporter) OnDatabaseChange(change map[string]bool) {
 // CreateServer registers a forked Server for an auto-discovered database.
 func (e *Exporter) CreateServer(dbname string) {
 	newDSN := ReplaceDatname(e.dsn, dbname)
+	if newDSN == "" {
+		logErrorf("skip auto-discovery for database %s: invalid base DSN", dbname)
+		return
+	}
 	logInfof("spawn new server for database %s : %s", dbname, ShadowPGURL(newDSN))
+
+	e.sLock.Lock()
+	if e.servers == nil {
+		e.servers = make(map[string]*Server)
+	}
+	queries := e.queries
 	newServer := NewServer(
 		newDSN,
-		WithQueries(e.queries),
+		WithQueries(queries),
 		WithConstLabel(e.constLabels),
 		WithCachePolicy(e.disableCache),
 		WithServerTags(e.tags),
@@ -327,14 +303,13 @@ func (e *Exporter) CreateServer(dbname string) {
 	)
 	newServer.Forked = true
 
-	e.sLock.Lock()
 	old := e.servers[dbname]
 	e.servers[dbname] = newServer
 	logInfof("database %s is installed due to auto-discovery", dbname)
 	e.sLock.Unlock()
 
 	if old != nil {
-		closeServerAsync(dbname, old, "replaced")
+		e.closeServerAsync(dbname, old, "replaced")
 	}
 }
 
@@ -348,13 +323,15 @@ func (e *Exporter) RemoveServer(dbname string) {
 	e.sLock.Unlock()
 
 	if ok && srv != nil {
-		closeServerAsync(dbname, srv, "removed")
+		e.closeServerAsync(dbname, srv, "removed")
 	}
 	logWarnf("database %s is removed due to auto-discovery", dbname)
 }
 
-func closeServerAsync(dbname string, srv *Server, action string) {
+func (e *Exporter) closeServerAsync(dbname string, srv *Server, action string) {
+	e.closingWG.Add(1)
 	go func() {
+		defer e.closingWG.Done()
 		srv.lock.Lock()
 		defer srv.lock.Unlock()
 		if err := srv.Close(); err != nil {
@@ -363,16 +340,23 @@ func closeServerAsync(dbname string, srv *Server, action string) {
 	}()
 }
 
-// IterateServer returns a snapshot slice of peripheral auto-discovered servers.
+// IterateServer returns a snapshot slice of peripheral auto-discovered servers
+// ordered deterministically by database name.
 func (e *Exporter) IterateServer() []*Server {
 	e.sLock.RLock()
 	defer e.sLock.RUnlock()
 	if len(e.servers) == 0 {
 		return nil
 	}
-	res := make([]*Server, 0, len(e.servers))
-	for _, srv := range e.servers {
-		res = append(res, srv)
+	names := make([]string, 0, len(e.servers))
+	for dbname := range e.servers {
+		names = append(names, dbname)
+	}
+	slices.Sort(names)
+
+	res := make([]*Server, 0, len(names))
+	for _, dbname := range names {
+		res = append(res, e.servers[dbname])
 	}
 	return res
 }
