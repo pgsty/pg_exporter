@@ -106,34 +106,38 @@ func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
 	}
 
 	for _, pf := range parseProductionExporterFiles(t) {
-		var curFunc string
-		ast.Inspect(pf.file, func(n ast.Node) bool {
-			switch node := n.(type) {
-			case *ast.FuncDecl:
-				curFunc = node.Name.Name
+		for _, decl := range pf.file.Decls {
+			curFunc := ""
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				curFunc = fn.Name.Name
 				if curFunc == "logFatalf" {
 					t.Errorf("%s: logFatalf is forbidden; return errors to Run() instead", pf.name)
 				}
-			case *ast.SelectorExpr:
-				pkg, ok := node.X.(*ast.Ident)
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
-				pos := pf.fset.Position(node.Pos())
-				if pkg.Name == "os" && node.Sel.Name == "Exit" {
+				pkg, ok := sel.X.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				pos := pf.fset.Position(sel.Pos())
+				if pkg.Name == "os" && sel.Sel.Name == "Exit" {
 					if pf.name != "main.go" || curFunc != "Run" {
-						t.Errorf("%s:%d: os.Exit in %s is forbidden; only Run() may terminate the process", pf.name, pos.Line, curFunc)
+						t.Errorf("%s:%d: os.Exit in %q is forbidden; only Run() may terminate the process", pf.name, pos.Line, curFunc)
 					}
 				}
-				if pkg.Name == "log" && strings.HasPrefix(node.Sel.Name, "Fatal") {
-					t.Errorf("%s:%d: log.%s is forbidden; return errors to Run() instead", pf.name, pos.Line, node.Sel.Name)
+				if pkg.Name == "log" && strings.HasPrefix(sel.Sel.Name, "Fatal") {
+					t.Errorf("%s:%d: log.%s is forbidden; return errors to Run() instead", pf.name, pos.Line, sel.Sel.Name)
 				}
-				if pkg.Name == "kingpin" && forbiddenKingpin[node.Sel.Name] {
-					t.Errorf("%s:%d: global kingpin.%s is forbidden; build a fresh kingpin.New instance in cli.go", pf.name, pos.Line, node.Sel.Name)
+				if pkg.Name == "kingpin" && forbiddenKingpin[sel.Sel.Name] {
+					t.Errorf("%s:%d: global kingpin.%s is forbidden; build a fresh kingpin.New instance in cli.go", pf.name, pos.Line, sel.Sel.Name)
 				}
-			}
-			return true
-		})
+				return true
+			})
+		}
 	}
 }
 

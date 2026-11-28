@@ -414,7 +414,7 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 			"alpha":       true,
 		})
 		snap := e.IterateServer()
-		if len(snap) != 2 || snap[0].Database != "alpha" || snap[1].Database != "zeta" || !snap[0].Forked || !snap[1].Forked {
+		if len(snap) != 2 || snap[0].Database != "alpha" || snap[1].Database != "zeta" || !snap[0].Forked || !snap[1].Forked || snap[0].MaxConn != 1 || snap[1].MaxConn != 1 {
 			t.Fatalf("unexpected IterateServer order/state: %+v", snap)
 		}
 

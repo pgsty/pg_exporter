@@ -183,10 +183,17 @@ func (s *Server) Close() error {
 // Any database-discovery callbacks run after releasing s.lock so the documented
 // Exporter -> Server lock hierarchy is never inverted.
 func (s *Server) Check() error {
-	s.lock.Lock()
-	err := s.beforeScrape(context.Background(), s)
-	changes, cb := s.takePendingDBChangesLocked()
-	s.lock.Unlock()
+	var (
+		err     error
+		changes map[string]bool
+		cb      func(map[string]bool)
+	)
+	func() {
+		s.lock.Lock()
+		defer s.lock.Unlock()
+		err = s.beforeScrape(context.Background(), s)
+		changes, cb = s.takePendingDBChangesLocked()
+	}()
 	if len(changes) > 0 && cb != nil {
 		cb(changes)
 	}
@@ -672,35 +679,41 @@ func (s *Server) Collect(ch chan<- prometheus.Metric) {
 }
 
 func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
-	s.lock.Lock()
-	s.scrapeBegin = time.Now()
-	wasUP := s.UP
+	var (
+		changes map[string]bool
+		cb      func(map[string]bool)
+	)
+	func() {
+		s.lock.Lock()
+		defer s.lock.Unlock()
+		s.scrapeBegin = time.Now()
+		wasUP := s.UP
 
-	var answered bool
-	answered, s.err = s.runScrape(ctx, ch)
-	if answered {
-		wasUP = true
-	}
+		var answered bool
+		answered, s.err = s.runScrape(ctx, ch)
+		if answered {
+			wasUP = true
+		}
 
-	s.scrapeDone = time.Now()
-	s.totalTime += s.scrapeDone.Sub(s.scrapeBegin).Seconds()
-	s.totalCount++
-	s.interrupted = s.err != nil && ctx.Err() != nil
-	if s.interrupted {
-		// Client disconnected or scrape budget expired: preserve last DB reachability
-		// and do not count as a target error.
-		s.UP = wasUP
-		logInfof("scrape of server [%s] interrupted: %s", s.nameLocked(), s.err.Error())
-	} else if s.err != nil {
-		s.UP = false
-		s.errorCount++
-		logErrorf("fail scraping server [%s]: %s", s.nameLocked(), s.err.Error())
-	} else {
-		s.UP = true
-		logDebugf("server [%s] scraped in %v", s.nameLocked(), s.scrapeDone.Sub(s.scrapeBegin).Seconds())
-	}
-	changes, cb := s.takePendingDBChangesLocked()
-	s.lock.Unlock()
+		s.scrapeDone = time.Now()
+		s.totalTime += s.scrapeDone.Sub(s.scrapeBegin).Seconds()
+		s.totalCount++
+		s.interrupted = s.err != nil && ctx.Err() != nil
+		if s.interrupted {
+			// Client disconnected or scrape budget expired: preserve last DB reachability
+			// and do not count as a target error.
+			s.UP = wasUP
+			logInfof("scrape of server [%s] interrupted: %s", s.nameLocked(), s.err.Error())
+		} else if s.err != nil {
+			s.UP = false
+			s.errorCount++
+			logErrorf("fail scraping server [%s]: %s", s.nameLocked(), s.err.Error())
+		} else {
+			s.UP = true
+			logDebugf("server [%s] scraped in %v", s.nameLocked(), s.scrapeDone.Sub(s.scrapeBegin).Seconds())
+		}
+		changes, cb = s.takePendingDBChangesLocked()
+	}()
 
 	if len(changes) > 0 && cb != nil {
 		cb(changes)
@@ -833,4 +846,8 @@ func WithServerTags(tags []string) ServerOpt {
 
 func WithServerConnectTimeout(timeout int) ServerOpt {
 	return func(s *Server) { s.ConnectTimeout = timeout }
+}
+
+func withForked(forked bool) ServerOpt {
+	return func(s *Server) { s.Forked = forked }
 }

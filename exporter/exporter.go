@@ -299,8 +299,8 @@ func (e *Exporter) CreateServer(dbname string) {
 		WithCachePolicy(e.disableCache),
 		WithServerTags(e.tags),
 		WithServerConnectTimeout(e.connectTimeout),
+		withForked(true),
 	)
-	newServer.Forked = true
 
 	old := e.servers[dbname]
 	e.servers[dbname] = newServer
