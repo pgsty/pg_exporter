@@ -270,7 +270,15 @@ func (s *Server) initDB() error {
 	if s.db != nil {
 		return nil
 	}
-	base, err := pq.NewConnector(s.dsn)
+	cfg, err := pq.NewConfig(s.dsn)
+	if err != nil {
+		return err
+	}
+	// Apply the default at startup for every PostgreSQL connection in the pool.
+	if !s.PgbouncerMode && cfg.ApplicationName == "" {
+		cfg.ApplicationName = "pg_exporter"
+	}
+	base, err := pq.NewConnectorConfig(cfg)
 	if err != nil {
 		return err
 	}
@@ -377,9 +385,9 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	timeout := s.GetConnectTimeout()
 
 	var version int
-	ctx1, cancel1 := context.WithTimeout(parent, timeout)
-	defer cancel1()
-	if err := db.QueryRowContext(ctx1, `SHOW server_version_num;`).Scan(&version); err != nil {
+	versionCtx, cancelVersion := context.WithTimeout(parent, timeout)
+	defer cancelVersion()
+	if err := db.QueryRowContext(versionCtx, `SHOW server_version_num;`).Scan(&version); err != nil {
 		s.UP = false
 		return fmt.Errorf("fail fetching server version: %w", err)
 	}
@@ -390,19 +398,12 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	}
 	s.Version = version
 
-	ctx2, cancel2 := context.WithTimeout(parent, timeout)
-	defer cancel2()
-	if _, err := db.ExecContext(ctx2, `SET application_name = pg_exporter;`); err != nil {
-		s.UP = false
-		return fmt.Errorf("fail setting application name: %w", err)
-	}
-
 	var recovery bool
 	var datname, username string
 	var databases, namespaces, extensions []string
-	ctx3, cancel3 := context.WithTimeout(parent, timeout)
-	defer cancel3()
-	if err := db.QueryRowContext(ctx3, postgresMetadataSQL).Scan(
+	metadataCtx, cancelMetadata := context.WithTimeout(parent, timeout)
+	defer cancelMetadata()
+	if err := db.QueryRowContext(metadataCtx, postgresMetadataSQL).Scan(
 		&datname, &username, &recovery, pq.Array(&databases), pq.Array(&namespaces), pq.Array(&extensions),
 	); err != nil {
 		s.UP = false

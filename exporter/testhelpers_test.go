@@ -22,7 +22,6 @@ func TestMain(m *testing.M) {
 // across unit tests without registering global drivers.
 type stubDBOpts struct {
 	query   func(ctx context.Context, query string) (driver.Rows, error)
-	exec    func(ctx context.Context, query string) (driver.Result, error)
 	ping    func(ctx context.Context) error
 	onClose func()
 }
@@ -57,12 +56,6 @@ func (c *stubConn) Ping(ctx context.Context) error {
 		return c.opts.ping(ctx)
 	}
 	return nil
-}
-func (c *stubConn) ExecContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Result, error) {
-	if c.opts.exec != nil {
-		return c.opts.exec(ctx, query)
-	}
-	return driver.RowsAffected(0), nil
 }
 func (c *stubConn) QueryContext(ctx context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	if c.opts.query != nil {

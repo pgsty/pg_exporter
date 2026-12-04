@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -162,6 +164,42 @@ func TestServerPlanVariadicPreservesSameNameBranches(t *testing.T) {
 	s.Plan(q16, q18)
 	if len(s.Collectors) != 1 || s.Collectors[0].Branch != "pg_test_16" {
 		t.Fatalf("expected pg_test_16 on PG16, got %+v", s.Collectors)
+	}
+}
+
+func TestPostgresPoolApplicationName(t *testing.T) {
+	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
+	}
+	cfg, err := pq.NewConfig(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := cfg.ApplicationName
+	if want == "" {
+		want = "pg_exporter"
+	}
+	s := NewServer(dsn, WithServerConnectTimeout(2000))
+	t.Cleanup(func() { _ = s.Close() })
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold each connection so the next checkout opens a different backend.
+	for i := range s.MaxConn {
+		conn, err := s.currentDB().Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		var got string
+		if err := conn.QueryRowContext(t.Context(), "SHOW application_name").Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("connection %d: application_name = %q, want %q", i+1, got, want)
+		}
 	}
 }
 
