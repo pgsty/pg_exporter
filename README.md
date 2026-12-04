@@ -53,6 +53,7 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 ### v1.7.0 (unreleased)
 
 - The CLI, HTTP endpoints, bundled collectors, and metric names and labels remain compatible with v1.6.1. Startup and reload continue to follow `.yml` and `.yaml` symlinks to collector directories.
+- Fix `/metrics` returning HTTP 500 on PgBouncer 1.8 by recognizing its two-part version number.
 - Every PostgreSQL pool connection starts with the application name resolved by `lib/pq`, defaulting to `pg_exporter` when empty. This saves one SQL round trip per precheck.
 - SQL collectors resolve result columns once per query execution and log each missing scalar column once.
 - Go callers now reload the owning exporter with `(*Exporter).Reload()` and configure package logging atomically via `SetLogger()`. Code that used the global `PgExporter`, `Logger`, the package-level `Reload`, the embedded `*sql.DB` on `Server`, or the global-flag CLI helpers (`ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, `DryRun`) needs updating. The `--url` / `PG_EXPORTER_URL` / `PGURL` / config-path precedence now lives inside `Run()` with no exported replacement, so embedders pass an explicit DSN and `WithConfig` / `WithConfigReader`.

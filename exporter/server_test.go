@@ -18,14 +18,16 @@ import (
 )
 
 func TestParseSemver(t *testing.T) {
-	if got := ParseSemver("1.2.3"); got != 10203 {
-		t.Fatalf("ParseSemver 1.2.3 = %d, want 10203", got)
-	}
-	if got := ParseSemver("PgBouncer 1.22.1"); got != 12201 {
-		t.Fatalf("ParseSemver pgbouncer string = %d, want 12201", got)
-	}
-	if got := ParseSemver("invalid"); got != 0 {
-		t.Fatalf("ParseSemver invalid = %d, want 0", got)
+	for input, want := range map[string]int{
+		"1.2.3":                   10203,
+		"PgBouncer 1.22.1":        12201,
+		"pgbouncer version 1.8":   10800,
+		"pgbouncer version 1.8.x": 0,
+		"invalid":                 0,
+	} {
+		if got := ParseSemver(input); got != want {
+			t.Errorf("ParseSemver(%q) = %d, want %d", input, got, want)
+		}
 	}
 }
 

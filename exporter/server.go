@@ -25,7 +25,7 @@ const (
 	pgSQLStateCannotConnectNow = "57P03"
 )
 
-var semverRe = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
+var semverRe = regexp.MustCompile(`(\d+)\.(\d+)(?:\.(\d+)|\s*$)`)
 
 type queryStat struct {
 	cacheTTL           float64
@@ -325,7 +325,7 @@ func pgbouncerPrecheck(parent context.Context, s *Server) error {
 	}
 	s.UP = true
 
-	// Version arrives either as a 1-row resultset or as a server NOTICE (PgBouncer 1.12+).
+	// SHOW VERSION can return the version in a row or a NOTICE.
 	newVer := 0
 	if qerr == nil {
 		newVer = ParseSemver(versionStr)
@@ -351,7 +351,7 @@ func pgbouncerPrecheck(parent context.Context, s *Server) error {
 	return nil
 }
 
-// ParseSemver converts a semantic version string (e.g. "1.22.1") into an integer (12201).
+// ParseSemver converts a PgBouncer version to an integer, treating an omitted patch as zero.
 func ParseSemver(semverStr string) int {
 	semver := semverRe.FindStringSubmatch(semverStr)
 	logDebugf("parse pgbouncer semver string %s", semverStr)
@@ -360,7 +360,7 @@ func ParseSemver(semverStr string) int {
 	}
 	major, err1 := strconv.Atoi(semver[1])
 	minor, err2 := strconv.Atoi(semver[2])
-	patch, err3 := strconv.Atoi(semver[3])
+	patch, err3 := strconv.Atoi(cmp.Or(semver[3], "0"))
 	if err1 != nil || err2 != nil || err3 != nil {
 		return 0
 	}
