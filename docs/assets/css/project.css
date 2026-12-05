@@ -1,0 +1,186 @@
+/* OINK stacks the homepage hero at 900px and hides its media in that layout. */
+@media (max-width: 900px) {
+  .td-home .td-landing-hero__media {
+    display: block;
+    max-width: var(--td-hero-media-max);
+    aspect-ratio: 664 / 486;
+    margin: 1.5rem auto 0;
+    transform: none;
+  }
+}
+
+.td-landing-download-tabs .nav-link > i {
+  margin-inline-end: 0.45em;
+}
+
+.pgx-download {
+  padding-block: clamp(2.25rem, 5vw, 4.5rem) clamp(1.75rem, 3vw, 3rem);
+  background: radial-gradient(ellipse at 90% 0%, rgba(var(--bs-link-color-rgb), .08), transparent 52%);
+}
+
+.pgx-download::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 35%;
+  pointer-events: none;
+  background-image: linear-gradient(rgba(var(--bs-link-color-rgb), .1) 1px, transparent 1px),
+                    linear-gradient(90deg, rgba(var(--bs-link-color-rgb), .1) 1px, transparent 1px);
+  background-size: 2rem 2rem;
+  mask-image: radial-gradient(ellipse at 80% 0, black, transparent 65%);
+}
+
+:is(.pgx-download, .pgx-download-methods) > .td-site-container {
+  position: relative;
+  max-width: 74rem;
+  padding-inline: clamp(1rem, 4vw, 3rem);
+}
+
+.pgx-download-intro, .pgx-download-links, .pgx-release,
+.pgx-platform h2, .pgx-build-row, .pgx-build-links, .pgx-build-links a {
+  display: flex;
+  align-items: center;
+}
+
+.pgx-download-intro {
+  justify-content: space-between;
+  gap: 2rem;
+  margin-block-end: clamp(1.75rem, 4vw, 3rem);
+}
+
+.pgx-download-intro h1 {
+  margin: 0;
+  font: 650 clamp(2.25rem, 4.8vw, 4.15rem)/1.07 var(--td-display-font-family);
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+
+.pgx-download-intro h1 strong {
+  color: var(--td-blue);
+  font-weight: inherit;
+}
+
+.pgx-download-intro p {
+  max-width: 58ch;
+  margin: 1rem 0;
+  color: var(--td-soft);
+  font-size: 1.08rem;
+  text-wrap: balance;
+}
+
+.pgx-download-links, .pgx-build-links {
+  flex-wrap: wrap;
+  gap: .4rem;
+}
+
+.pgx-download-links { gap: .5rem 1.4rem; }
+.pgx-download-links a { font-size: .92rem; font-weight: 600; }
+.pgx-download-links i { margin-inline-end: .25em; }
+.pgx-download-links a:hover { text-decoration: underline; }
+
+.pgx-release {
+  flex: none;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--td-line);
+  border-radius: .85rem;
+  background: var(--td-paper);
+  color: var(--td-ink);
+}
+
+.pgx-release:hover { border-color: var(--td-blue); }
+.pgx-release img { width: 4.25rem; height: auto; }
+.pgx-release span { display: grid; }
+.pgx-release small { color: var(--td-soft); font-weight: 600; }
+.pgx-release strong { font: 650 1.65rem/1.3 var(--td-code-font-family); }
+.pgx-release time { color: var(--td-muted); font: .8rem/1.6 var(--td-meta-font-family); }
+.pgx-release > i { align-self: flex-start; color: var(--td-blue); font-size: .8rem; }
+
+.pgx-platforms {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: .85rem;
+}
+
+.pgx-platform {
+  padding: 1rem 1.25rem;
+  background: var(--td-paper);
+  border: 1px solid var(--td-line);
+  border-radius: .85rem;
+}
+
+.pgx-platform--linux { grid-row: span 2; }
+.pgx-platform h2 { gap: .65rem; margin: 0 0 .75rem; font-size: 1.35rem; }
+.pgx-platform h2 i { width: 1.3em; color: var(--td-blue); text-align: center; }
+.pgx-build-row { justify-content: space-between; flex-wrap: wrap; gap: .45rem .75rem; }
+.pgx-platform--linux .pgx-build-row { padding-block: .65rem; }
+.pgx-build-row + .pgx-build-row { border-block-start: 1px solid var(--td-line); }
+.pgx-platform--linux .pgx-build-row:last-child { padding-block-end: 0; }
+.pgx-format strong { font: 650 .9rem/1.4 var(--td-code-font-family); }
+.pgx-format small { display: block; color: var(--td-soft); font-size: .8rem; }
+
+.pgx-build-links a {
+  gap: .42rem;
+  min-height: 2.2rem;
+  padding: .25rem .65rem;
+  border: 1px solid color-mix(in srgb, var(--td-blue) 26%, var(--td-paper));
+  border-radius: .45rem;
+  background: color-mix(in srgb, var(--td-blue) 5%, var(--td-paper));
+  color: var(--td-blue);
+  font: 600 .82rem/1.4 var(--td-code-font-family);
+  overflow-wrap: anywhere;
+}
+
+.pgx-build-links i { font-size: .72em; }
+.pgx-build-links a:hover { border-color: var(--td-blue); background: var(--td-blue); color: var(--bs-body-bg); }
+.pgx-platform--linux .pgx-build-links { width: min(18.5rem, 100%); }
+.pgx-platform--linux .pgx-build-links a { justify-content: center; flex: 1 0 auto; }
+
+.pgx-download-methods {
+  padding-block: clamp(1.75rem, 3vw, 3rem);
+  background: var(--bs-body-bg);
+}
+
+.pgx-download-methods .td-landing-section__head { margin-bottom: 1.25rem; }
+.pgx-download-methods .td-landing-section__head h2 { font-size: clamp(1.6rem, 3vw, 2.1rem); }
+.pgx-download-methods .td-landing-section__description { text-wrap: pretty; }
+
+.pgx-download-methods .nav-tabs {
+  gap: .3rem;
+  padding: .4rem;
+  border: 1px solid var(--td-line);
+  border-radius: .75rem;
+  background: var(--td-paper);
+}
+
+.pgx-download-methods .nav-tabs .nav-link {
+  margin: 0;
+  padding: .48rem .8rem;
+  border: 0;
+  border-radius: .42rem;
+  color: var(--td-soft);
+  font-weight: 600;
+}
+
+.pgx-download-methods .nav-tabs .nav-link:hover { color: var(--td-blue); }
+.pgx-download-methods .nav-tabs .nav-link[aria-selected="true"] {
+  background: var(--td-blue);
+  color: var(--bs-body-bg);
+}
+
+@media (max-width: 54rem) {
+  .pgx-platforms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pgx-platform--linux { grid-area: auto / 1 / auto / -1; }
+}
+
+@media (max-width: 40rem) {
+  .pgx-download-intro { align-items: flex-start; flex-direction: column; gap: 1rem; }
+  .pgx-release { gap: .7rem; padding: .5rem .8rem; }
+  .pgx-release img { width: 2.3rem; }
+  .pgx-release span { display: flex; align-items: baseline; flex-wrap: wrap; gap: .45rem; }
+  .pgx-release strong { font-size: 1.05rem; }
+  .pgx-release > i { align-self: center; }
+  .pgx-platforms { grid-template-columns: minmax(0, 1fr); }
+  .pgx-platform { padding: .9rem 1rem; }
+  .pgx-platform--linux .pgx-build-row { align-items: flex-start; flex-direction: column; }
+  .pgx-format small { display: inline; margin-inline-start: .6rem; }
+}

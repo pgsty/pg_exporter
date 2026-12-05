@@ -1,0 +1,22 @@
+sections:
+  - type: hero
+    partial: pgx/download-hero
+  - type: download
+    partial: pgx/content-section
+
+hero:
+  title: Download **PG Exporter**
+  desc: Install a Linux service with DEB or RPM, or download a standalone archive for your system and CPU.
+  stable: Stable release
+  release_notes: Release notes
+  checksums: SHA-256 checksums
+  formats:
+    deb: Debian · Ubuntu
+    rpm: RHEL · Rocky · AlmaLinux
+    tar.gz: Standalone binary
+
+download:
+  class: pgx-download-methods
+  title: Installation commands
+  desc: 'Choose how to install the exporter, then [connect it to PostgreSQL](/start/#create-monitoring-user). See [Installation](/install/#file-layout) for service and configuration paths.'
+  keys: [pg-exporter]

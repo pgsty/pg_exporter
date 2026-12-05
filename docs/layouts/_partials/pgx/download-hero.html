@@ -1,0 +1,86 @@
+{{- $page := .page -}}
+{{- $copy := .data -}}
+{{- $release := partial "download/resolve.html" (dict "page" $page "key" "pg-exporter") -}}
+{{- $base := printf "https://github.com/%s/releases/download/%s" $release.repo (urls.PathEscape $release.tag) -}}
+{{- $files := slice -}}
+{{- if $release.published -}}
+  {{- range where $release.channels "id" "assets" -}}
+    {{- with .checksums -}}
+      {{- range partial "release/assets-parse.html" (dict "content" . "base" $base "position" $page.Path) -}}
+        {{- /* OINK recognizes amd64 and arm64 but leaves POWER unlabeled. */ -}}
+        {{- $cpu := .arch | default .name -}}
+        {{- if in .name "ppc64le" }}{{ $cpu = "ppc64le" }}{{ end -}}
+        {{- $files = $files | append (merge . (dict "cpu" $cpu)) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+<section id="{{ .id }}" class="pgx-download" aria-labelledby="{{ .id }}-title">
+  <div class="td-site-container">
+    <div class="pgx-download-intro">
+      <div>
+        <h1 id="{{ .id }}-title">{{ partial "landing/markdown.html" (dict "page" $page "value" $copy.title) }}</h1>
+        <p>{{ $copy.desc }}</p>
+        <div class="pgx-download-links">
+          <a href="#download"><i class="fa-solid fa-terminal" aria-hidden="true"></i> {{ $.home.download.title }}</a>
+          {{- with $files }}
+          <a href="{{ $base }}/checksums.txt"><i class="fa-solid fa-fingerprint" aria-hidden="true"></i> {{ $copy.checksums }}</a>
+          {{- end }}
+        </div>
+      </div>
+      {{- if $release.published }}
+      {{- with $page.Site.GetPage (printf "release/%s" $release.tag) }}
+      <a class="pgx-release" href="{{ .RelPermalink }}" aria-label="{{ $copy.release_notes }} · {{ $release.tag }}">
+        <img src="{{ relURL $page.Site.Params.logo }}" width="72" height="72" alt="">
+        <span>
+          <small>{{ $copy.stable }}</small>
+          <strong>{{ $release.tag }}</strong>
+          <time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "2006-01-02" }}</time>
+        </span>
+        <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+      </a>
+      {{- end }}
+      {{- end }}
+    </div>
+    {{- with $files }}
+    <div class="pgx-platforms">
+      {{- range slice "Linux" "macOS" "Windows" }}
+      {{- $os := . -}}
+      {{- $platformFiles := where $files "os" $os -}}
+      {{- with $platformFiles -}}
+      {{- $kinds := slice -}}
+      {{- range . }}{{ $kinds = $kinds | append .kind }}{{ end }}
+      <section class="pgx-platform pgx-platform--{{ lower $os }}" aria-labelledby="platform-{{ lower $os }}">
+        <h2 id="platform-{{ lower $os }}">
+          <i class="fa-brands fa-{{ index (dict "Linux" "linux" "macOS" "apple" "Windows" "windows") $os }}" aria-hidden="true"></i>
+          {{ $os }}
+        </h2>
+        {{- range sort (uniq $kinds) }}
+        {{- $kind := . -}}
+        <div class="pgx-build-row">
+          <div class="pgx-format">
+            <strong>{{ cond (in (slice "deb" "rpm") $kind) (upper $kind) $kind }}</strong>
+            {{- if eq $os "Linux" }}{{ with index $copy.formats $kind }}<small>{{ . }}</small>{{ end }}{{ end }}
+          </div>
+          <div class="pgx-build-links">
+            {{- range sort (where $platformFiles "kind" $kind) "cpu" (cond (eq $os "macOS") "desc" "asc") }}
+            {{- $label := .cpu -}}
+            {{- if eq $os "macOS" -}}
+              {{- $label = index (dict "amd64" "Intel" "arm64" "Apple Silicon") .cpu | default .cpu -}}
+            {{- else if eq $kind "rpm" -}}
+              {{- $label = index (dict "amd64" "x86_64" "arm64" "aarch64") .cpu | default .cpu -}}
+            {{- end }}
+            <a href="{{ .url }}" title="{{ .name }}" aria-label="{{ $os }} · {{ $label }} · {{ $kind }}">
+              {{ $label }} <i class="fa-solid fa-download" aria-hidden="true"></i>
+            </a>
+            {{- end }}
+          </div>
+        </div>
+        {{- end }}
+      </section>
+      {{- end }}
+      {{- end }}
+    </div>
+    {{- end }}
+  </div>
+</section>

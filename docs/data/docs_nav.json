@@ -1,0 +1,116 @@
+{
+  "meta": {
+    "purpose": "OINK navigation for root-level PG Exporter manuals",
+    "page_count": 15,
+    "sidebar_entry_count": 14
+  },
+  "page_by_url": {
+    "/docs/": "docs",
+    "/intro/": "intro",
+    "/start/": "start",
+    "/download/": "download",
+    "/install/": "install",
+    "/compatibility/": "compatibility",
+    "/deploy/": "deploy",
+    "/security/": "security",
+    "/troubleshooting/": "troubleshooting",
+    "/config/": "config",
+    "/collectors/": "collectors",
+    "/cmd/": "cmd",
+    "/api/": "api",
+    "/development/": "development",
+    "/release/": "_link_release"
+  },
+  "active_path_by_url": {
+    "/docs/": ["/docs/"],
+    "/intro/": ["/intro/"],
+    "/start/": ["/start/"],
+    "/download/": ["/start/", "/download/"],
+    "/install/": ["/start/", "/install/"],
+    "/compatibility/": ["/start/", "/compatibility/"],
+    "/deploy/": ["/deploy/"],
+    "/security/": ["/deploy/", "/security/"],
+    "/troubleshooting/": ["/deploy/", "/troubleshooting/"],
+    "/config/": ["/config/"],
+    "/collectors/": ["/config/", "/collectors/"],
+    "/cmd/": ["/config/", "/cmd/"],
+    "/api/": ["/config/", "/api/"],
+    "/development/": ["/development/"],
+    "/release/": ["/release/"]
+  },
+  "sections": [
+    {
+      "page": "intro",
+      "url": "/intro/",
+      "children": []
+    },
+    {
+      "page": "start",
+      "url": "/start/",
+      "children": [
+        {
+          "page": "download",
+          "url": "/download/",
+          "children": []
+        },
+        {
+          "page": "install",
+          "url": "/install/",
+          "children": []
+        },
+        {
+          "page": "compatibility",
+          "url": "/compatibility/",
+          "children": []
+        }
+      ]
+    },
+    {
+      "page": "deploy",
+      "url": "/deploy/",
+      "children": [
+        {
+          "page": "security",
+          "url": "/security/",
+          "children": []
+        },
+        {
+          "page": "troubleshooting",
+          "url": "/troubleshooting/",
+          "children": []
+        }
+      ]
+    },
+    {
+      "page": "config",
+      "url": "/config/",
+      "children": [
+        {
+          "page": "collectors",
+          "url": "/collectors/",
+          "children": []
+        },
+        {
+          "page": "cmd",
+          "url": "/cmd/",
+          "children": []
+        },
+        {
+          "page": "api",
+          "url": "/api/",
+          "children": []
+        }
+      ]
+    },
+    {
+      "page": "development",
+      "url": "/development/",
+      "children": []
+    },
+    {
+      "page": "_link_release",
+      "url": "/release/",
+      "children": []
+    }
+  ]
+}

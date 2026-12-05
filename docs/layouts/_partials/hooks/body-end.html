@@ -1,0 +1,14 @@
+{{- $manual := strings.TrimSuffix "/" (strings.TrimPrefix .Site.Home.RelPermalink .RelPermalink) -}}
+{{- if in (slice "docs" "start" "install" "deploy" "config" "api" "release") $manual -}}
+  {{- $script := resources.Get "js/pigsty-bookmarks.js" | minify | fingerprint -}}
+  {{- $printPages := dict -}}
+  {{- if and (eq $manual "docs") (eq .Lang "en") -}}
+    {{- /* OINK qualified each heading in Pigsty's English print book with the MD5 of its source path. */ -}}
+    {{- range slice "docs" "start" "install" "deploy" "config" "api" "release" -}}
+      {{- $file := cond (eq . "docs") "_index" . -}}
+      {{- $id := printf "pg-%s" (crypto.MD5 (printf "docs/pg_exporter/%s.md" $file)) -}}
+      {{- $printPages = merge $printPages (dict $id .) -}}
+    {{- end -}}
+  {{- end -}}
+  <script defer src="{{ $script.RelPermalink }}" data-manual="{{ $manual }}" data-home="{{ .Site.Home.RelPermalink }}"{{ with $printPages }} data-print-pages="{{ . | jsonify }}"{{ end }}></script>
+{{- end -}}

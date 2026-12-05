@@ -1,0 +1,22 @@
+sections:
+  - type: hero
+    partial: pgx/download-hero
+  - type: download
+    partial: pgx/content-section
+
+hero:
+  title: 下载 **PG Exporter**
+  desc: Linux 服务可用 DEB 或 RPM 安装，独立运行可按系统和架构下载压缩包。
+  stable: 稳定版本
+  release_notes: 发布说明
+  checksums: SHA-256 校验和
+  formats:
+    deb: Debian · Ubuntu
+    rpm: RHEL · Rocky · AlmaLinux
+    tar.gz: 独立二进制
+
+download:
+  class: pgx-download-methods
+  title: 安装命令
+  desc: '选择安装方式，装好后即可[连接 PostgreSQL](/zh/start/#create-monitoring-user)。服务和配置文件的路径见[安装指南](/zh/install/#file-layout)。'
+  keys: [pg-exporter]

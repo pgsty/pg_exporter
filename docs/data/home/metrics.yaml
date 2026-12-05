@@ -1,0 +1,20 @@
+# Product facts verified against pg_exporter v1.6.1 source (d0dead1) on 2026-11-11.
+# These values describe the configuration, not the output of one scrape.
+# Count distinct <collector name>_<renamed column or SQL column> for GAUGE,
+# COUNTER, and HISTOGRAM columns in the tagged pg_exporter.yml. Each SQL
+# histogram counts as one definition; its bucket/count/sum series are gauges.
+metric_definitions: 460
+collector_branches: 96
+collector_namespaces: 59
+
+# YAML files under config/, including 0000-doc.yml (the schema reference).
+collector_files: 58
+
+# Version branches in the stable configuration; not a future-version guarantee.
+postgres_range: "10-19"
+
+# Release articles prepared for the stable version, in each language.
+tagged_versions: 38
+
+# Keep params.version, download checksums, and homepage notes in sync.
+release_version: "v1.6.1"
