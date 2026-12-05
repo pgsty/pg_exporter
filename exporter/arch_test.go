@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -239,12 +240,14 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 	for _, pf := range parseProductionExporterFiles(t) {
 		fileAllowed := allowed[pf.name]
 		for _, decl := range pf.file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil {
-				continue
+			key := ""
+			if fn, ok := decl.(*ast.FuncDecl); ok {
+				if fn.Body == nil {
+					continue
+				}
+				key = funcKey(fn)
 			}
-			key := funcKey(fn)
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
+			ast.Inspect(decl, func(n ast.Node) bool {
 				sel, ok := n.(*ast.SelectorExpr)
 				if !ok {
 					return true
@@ -258,7 +261,7 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 					t.Errorf("%s:%d: context.TODO() is forbidden in production code", pf.name, pos.Line)
 				}
 				if name == "Background" && !fileAllowed[key] {
-					t.Errorf("%s:%d: unexpected context.Background() in %s; propagate caller context", pf.name, pos.Line, key)
+					t.Errorf("%s:%d: unexpected context.Background() in %q; propagate caller context", pf.name, pos.Line, key)
 				}
 				return true
 			})
@@ -281,11 +284,18 @@ func TestArchVersionSingleSourceOfTruth(t *testing.T) {
 		{"package/nfpm-arm64-rpm.yaml", regexp.MustCompile(`(?m)^version:\s*"([^"]+)"$`)},
 	}
 
+	root := repoRootDir(t)
 	for _, c := range checks {
-		data := readRepoFileOrSkip(t, c.rel)
+		path := filepath.Join(root, filepath.FromSlash(c.rel))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("read %s: %v", c.rel, err)
+			continue
+		}
 		m := c.re.FindSubmatch(data)
 		if m == nil {
-			t.Fatalf("%s: version pattern not found", c.rel)
+			t.Errorf("%s: version pattern not found", c.rel)
+			continue
 		}
 		if got := string(m[1]); got != Version {
 			t.Errorf("%s version = %q, want exporter.Version %q", c.rel, got, Version)

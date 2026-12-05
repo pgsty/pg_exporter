@@ -25,6 +25,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            Makefile
 
       - name: Verify module files
         run: go mod tidy -diff
@@ -53,6 +56,9 @@ jobs:
 
       - name: Run go vet
         run: go vet ./...
+
+      - name: Run golangci-lint
+        run: make lint
 
       - name: Cross-build supported targets
         run: |

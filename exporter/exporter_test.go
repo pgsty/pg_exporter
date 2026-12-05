@@ -1,6 +1,7 @@
 package exporter
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +25,46 @@ func makeCachedCollectorForServer(s *Server, name string, val float64) *Collecto
 	c.lastScrape = time.Now()
 	c.result = []prometheus.Metric{prometheus.MustNewConstMetric(c.descriptors["value"], prometheus.GaugeValue, val, "db")}
 	return c
+}
+
+type panicOnInstallLog struct{}
+
+func (panicOnInstallLog) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("is installed due to auto-discovery")) {
+		panic("install log")
+	}
+	return len(p), nil
+}
+
+func TestCreateServerClosesReplacedPoolOnLogPanic(t *testing.T) {
+	var closed atomic.Bool
+	old := NewServer("postgresql://monitor@localhost/app")
+	old.db = openStubDB(t, stubDBOpts{onClose: func() { closed.Store(true) }})
+	if err := old.db.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e := &Exporter{dsn: "postgresql://monitor@localhost/postgres", servers: map[string]*Server{"app": old}}
+
+	func() {
+		defer SetLogger(pkgLogger.Load())
+		SetLogger(configureLogger("info", "logfmt", panicOnInstallLog{}))
+		defer func() {
+			if r := recover(); r != "install log" {
+				t.Fatalf("CreateServer panic = %v, want install log", r)
+			}
+		}()
+		e.CreateServer("app")
+	}()
+	if servers := e.IterateServer(); len(servers) != 1 || servers[0] == old {
+		t.Fatal("replacement was not installed")
+	}
+
+	done := make(chan struct{})
+	go func() { e.Close(); close(done) }()
+	awaitTest(t, done)
+	if !closed.Load() {
+		t.Fatal("Close returned with the replaced connection still open")
+	}
 }
 
 func TestClearLibPQEnvironment(t *testing.T) {
@@ -453,6 +494,11 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 	})
 
 	t.Run("Close blocks post-close scrapes and discovery without WaitGroup race", func(t *testing.T) {
+		cfgPath := filepath.Join(t.TempDir(), "pg_exporter.yml")
+		if err := os.WriteFile(cfgPath, []byte("q:\n  query: SELECT 1 AS value\n  metrics:\n    - value: {usage: GAUGE}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
 		var scrapeCalls, spawned atomic.Int32
 		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
 		primary.beforeScrape = func(_ context.Context, srv *Server) error {
@@ -464,10 +510,11 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 		primary.ResetStats()
 
 		e := &Exporter{
-			dsn:     "postgresql://u:p@localhost:5432/postgres?sslmode=disable",
-			server:  primary,
-			servers: map[string]*Server{},
-			queries: map[string]*Query{"q": makeGaugeQuery("q", 1)},
+			dsn:        "postgresql://u:p@localhost:5432/postgres?sslmode=disable",
+			configPath: cfgPath,
+			server:     primary,
+			servers:    map[string]*Server{},
+			queries:    map[string]*Query{"q": makeGaugeQuery("q", 1)},
 			// Stub discovered servers so the test never dials a real database.
 			serverFactory: func(dsn string, opts ...ServerOpt) *Server {
 				spawned.Add(1)
@@ -530,9 +577,104 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 		if scrapeCalls.Load() != before {
 			t.Fatalf("Collect ran after Close(): before=%d after=%d", before, scrapeCalls.Load())
 		}
+		if err := e.Reload(); err == nil || err.Error() != "exporter closed" {
+			t.Fatalf("Reload after Close() = %v, want exporter closed", err)
+		}
 		e.CreateServer("after_close")
+		e.RemoveServer("after_close")
 		if len(e.IterateServer()) != 0 || spawned.Load() != spawnedBefore {
 			t.Fatalf("CreateServer installed server after Close(): servers=%d spawned %d->%d", len(e.IterateServer()), spawnedBefore, spawned.Load())
+		}
+	})
+
+	t.Run("RemoveServer during collect does not reopen or leak closed child pool", func(t *testing.T) {
+		primary := NewServer("postgresql://u:p@127.0.0.1:1/postgres?sslmode=disable")
+		primary.beforeScrape = func(_ context.Context, srv *Server) error {
+			srv.UP, srv.Version = true, 180000
+			return nil
+		}
+		primary.Planned = true
+
+		aaaEntered, aaaRelease := make(chan struct{}), make(chan struct{})
+		aaa := NewServer("postgresql://u:p@127.0.0.1:1/aaa?sslmode=disable", withForked(true))
+		aaa.beforeScrape = func(_ context.Context, srv *Server) error {
+			srv.UP = true
+			close(aaaEntered)
+			<-aaaRelease
+			return nil
+		}
+		aaa.Planned = true
+
+		// Uses real postgresPrecheck so collecting after async Close exercises initDB().
+		zzz := NewServer("postgresql://u:p@127.0.0.1:1/zzz?sslmode=disable", WithServerConnectTimeout(10), withForked(true))
+
+		e := &Exporter{
+			dsn:          "postgresql://u:p@127.0.0.1:1/postgres?sslmode=disable",
+			server:       primary,
+			servers:      map[string]*Server{"aaa": aaa, "zzz": zzz},
+			disableIntro: true,
+		}
+
+		collectDone := make(chan struct{})
+		go func() {
+			defer close(collectDone)
+			e.Collect(make(chan prometheus.Metric, 64))
+		}()
+
+		awaitTest(t, aaaEntered)
+		e.RemoveServer("zzz")
+		// Wait deterministically until closeServerAsync has run zzz.Close().
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			zzz.dbMu.RLock()
+			isClosed := zzz.closed
+			zzz.dbMu.RUnlock()
+			if isClosed {
+				break
+			}
+			if time.Now().After(deadline) {
+				close(aaaRelease)
+				t.Fatal("closeServerAsync did not mark zzz closed")
+			}
+			runtime.Gosched()
+		}
+
+		close(aaaRelease)
+		awaitTest(t, collectDone)
+		e.Close()
+
+		if db := zzz.currentDB(); db != nil {
+			_ = db.Close()
+			t.Fatal("removed child server reopened and leaked sql.DB after Close")
+		}
+	})
+
+	t.Run("CreateServer unlocks sLock if serverFactory panics", func(t *testing.T) {
+		e := &Exporter{
+			dsn:     "postgresql://u:p@localhost:5432/postgres?sslmode=disable",
+			servers: map[string]*Server{},
+			serverFactory: func(string, ...ServerOpt) *Server {
+				panic("factory boom")
+			},
+		}
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			e.CreateServer("app")
+		}()
+		if recovered != "factory boom" {
+			t.Fatalf("recovered = %v, want factory boom", recovered)
+		}
+		// Must not deadlock acquiring sLock.
+		done := make(chan []*Server, 1)
+		go func() { done <- e.IterateServer() }()
+		select {
+		case got := <-done:
+			if len(got) != 0 {
+				t.Fatalf("IterateServer after panicking CreateServer = %v, want empty", got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("e.sLock remained locked after serverFactory panic")
 		}
 	})
 }

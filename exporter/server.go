@@ -55,11 +55,12 @@ type serverStatsSnapshot struct {
 // Server represents a PostgreSQL or PgBouncer target connection along with its
 // discovered facts, planned collectors, and per-scrape statistics.
 type Server struct {
-	db   *sql.DB      // database pool; access through dbMu when outside scrape lock
-	dsn  string       // data source name
-	lock sync.RWMutex // serializes scrapes, prechecks, planning, and stat resets
-	dbMu sync.RWMutex // guards db initialization/close only; never held during SQL
-	err  error        // last scrape error
+	db     *sql.DB      // database pool; access through dbMu when outside scrape lock
+	dsn    string       // data source name
+	lock   sync.RWMutex // serializes scrapes, prechecks, planning, and stat resets
+	dbMu   sync.RWMutex // guards db initialization/close and closed flag; never held during SQL
+	closed bool         // set under dbMu during Close; blocks post-close pool creation
+	err    error        // last scrape error
 	// interrupted reports that the last pass ended due to request cancellation
 	// or budget exhaustion rather than a target failure.
 	interrupted bool
@@ -89,7 +90,7 @@ type Server struct {
 	DisableCache   bool
 	Forked         bool // true for auto-discovered peripheral databases (skips cluster queries)
 	Planned        bool
-	MaxConn        int
+	MaxConn        int // pool capacity, finalized at first use
 	ConnectTimeout int // precheck/probe timeout in ms
 
 	// query planning
@@ -172,9 +173,11 @@ func (s *Server) queryContext(ctx context.Context, query string) (*sql.Rows, err
 	return db.QueryContext(ctx, query)
 }
 
-// Close safely closes the underlying sql.DB connection pool if initialized.
+// Close safely closes the underlying sql.DB connection pool if initialized and
+// marks the server closed so later scrapes or checks cannot reopen a pool.
 func (s *Server) Close() error {
 	s.dbMu.Lock()
+	s.closed = true
 	db := s.db
 	s.db = nil
 	s.dbMu.Unlock()
@@ -267,6 +270,9 @@ func (s *Server) poolCapacity() int {
 func (s *Server) initDB() error {
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
+	if s.closed {
+		return errors.New("server closed")
+	}
 	if s.db != nil {
 		return nil
 	}
@@ -295,6 +301,10 @@ func (s *Server) initDB() error {
 	db.SetMaxIdleConns(maxConn)
 	db.SetMaxOpenConns(maxConn)
 	db.SetConnMaxLifetime(connMaxLifeTime)
+	// Go callers can set Forked after NewServer and before the first check.
+	if s.MaxConn != maxConn {
+		s.MaxConn = maxConn
+	}
 	s.db = db
 	return nil
 }

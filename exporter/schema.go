@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	texttmpl "text/template"
 	"time"
 
@@ -94,7 +95,7 @@ func (c *Column) IsHistogram() bool {
 
 // PrometheusValueType returns the column's corresponding Prometheus value type.
 func (c *Column) PrometheusValueType() prometheus.ValueType {
-	switch c.Usage {
+	switch strings.ToUpper(c.Usage) {
 	case GAUGE:
 		return prometheus.GaugeValue
 	case COUNTER:

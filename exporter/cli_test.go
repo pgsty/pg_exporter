@@ -63,8 +63,10 @@ func TestNormalizeKingpinBoolEqualsArgs_Short(t *testing.T) {
 	}
 }
 
-// cliEnvVars lists every environment variable the CLI reads or clears.
+// cliEnvVars lists every environment variable the CLI or kingpin help formatting
+// reads or clears.
 var cliEnvVars = []string{
+	"COLUMNS",
 	"PG_EXPORTER_URL", "PG_EXPORTER_URL_FILE", "PGURL", "PG_EXPORTER_CONFIG",
 	"PG_EXPORTER_LABEL", "PG_EXPORTER_TAG", "PG_EXPORTER_DISABLE_CACHE",
 	"PG_EXPORTER_DISABLE_INTRO", "PG_EXPORTER_AUTO_DISCOVERY",
@@ -156,6 +158,7 @@ func TestParseCLIArgsVersionHelpAndUnknownFlag(t *testing.T) {
 // kingpinflag registers --web.systemd-socket only on Linux, which also widens
 // the flag column, so Linux has its own golden.
 func TestCLIHelpMatchesBaselineGolden(t *testing.T) {
+	isolateCLIEnv(t)
 	golden := "testdata/cli_help.golden"
 	if runtime.GOOS == "linux" {
 		golden = "testdata/cli_help_linux.golden"
@@ -225,7 +228,7 @@ first_query:
 
 func TestRunCLIModesAndValidation(t *testing.T) {
 	isolateCLIEnv(t)
-	originLogger := currentLogger()
+	originLogger := pkgLogger.Load()
 	t.Cleanup(func() { SetLogger(originLogger) })
 
 	cfgPath := filepath.Join(t.TempDir(), "pg_exporter.yml")

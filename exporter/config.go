@@ -51,17 +51,6 @@ func loadConfigReader(r io.Reader) (map[string]*Query, error) {
 	return queries, nil
 }
 
-func parseAndFinalizeQueries(content []byte, source string) (map[string]*Query, error) {
-	queries, err := ParseConfig(content)
-	if err != nil {
-		return nil, err
-	}
-	if err := FinalizeQueries(queries, source); err != nil {
-		return nil, err
-	}
-	return queries, nil
-}
-
 // ParseConfig unmarshals and validates YAML query definitions.
 func ParseConfig(content []byte) (map[string]*Query, error) {
 	queries := make(map[string]*Query)
@@ -358,8 +347,11 @@ func loadConfigFile(path, source string) (map[string]*Query, error) {
 	if err != nil {
 		return nil, fmt.Errorf("fail reading config file %s: %w", path, err)
 	}
-	queries, err := parseAndFinalizeQueries(content, source)
+	queries, err := ParseConfig(content)
 	if err != nil {
+		return nil, err
+	}
+	if err := FinalizeQueries(queries, source); err != nil {
 		return nil, err
 	}
 	logDebugf("load %d queries from %s", len(queries), path)

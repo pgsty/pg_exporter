@@ -95,6 +95,7 @@ func TestHealthMonitorStopCancelsBlockedProbe(t *testing.T) {
 	})
 	s.ConnectTimeout = 10000 // 10s timeout must be canceled promptly by stop()
 	e := &Exporter{server: s, disableIntro: true}
+	e.health.set(true, false, false)
 
 	e.health.start(e.server.probeHealthContext)
 	awaitTest(t, entered)
@@ -102,6 +103,9 @@ func TestHealthMonitorStopCancelsBlockedProbe(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() { e.health.stop(); close(stopped) }()
 	awaitTest(t, stopped)
+	if got := e.Status(); got != "primary" {
+		t.Fatalf("canceled probe overwrote health status: got %q, want primary", got)
+	}
 }
 
 func TestOldScrapeCannotOverwriteNewHealth(t *testing.T) {
@@ -537,14 +541,6 @@ func TestWaitingDeadlinePreservesValidCache(t *testing.T) {
 
 func TestPgBouncerHealthHasConnectionDuringScrape(t *testing.T) {
 	server := NewServer("postgres://monitor@localhost/pgbouncer", WithServerConnectTimeout(50))
-	if err := server.initDB(); err != nil {
-		t.Fatal(err)
-	}
-	capacity := server.db.Stats().MaxOpenConnections
-	_ = server.Close()
-	if capacity != 2 {
-		t.Fatalf("PgBouncer connection capacity: %d", capacity)
-	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	var probes atomic.Int32
 	var unreachable atomic.Bool
@@ -566,7 +562,7 @@ func TestPgBouncerHealthHasConnectionDuringScrape(t *testing.T) {
 			return scalarRows("PgBouncer 1.26.1"), nil
 		},
 	})
-	server.db.SetMaxOpenConns(capacity)
+	server.db.SetMaxOpenConns(server.MaxConn)
 	server.beforeScrape = func(context.Context, *Server) error { server.UP = true; return nil }
 	server.Planned = true
 	contextTestCollector(t, server, blockingCollector)

@@ -64,6 +64,31 @@ func TestNewServerAndBasics(t *testing.T) {
 	}
 }
 
+func TestServerPoolCapacityAtFirstUse(t *testing.T) {
+	for _, tc := range []struct {
+		name, database string
+		forked         bool
+		want           int
+	}{
+		{"postgres", "postgres", false, 3},
+		{"pgbouncer", "pgbouncer", false, 2},
+		{"forked postgres", "app", true, 1},
+		{"forked pgbouncer", "pgbouncer", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewServer("postgresql://monitor@localhost/" + tc.database)
+			s.Forked = tc.forked // Go callers can configure a child before its first check.
+			if err := s.initDB(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			if limit := s.currentDB().Stats().MaxOpenConnections; limit != tc.want || s.MaxConn != limit {
+				t.Errorf("MaxConn=%d, pool limit=%d, want %d", s.MaxConn, limit, tc.want)
+			}
+		})
+	}
+}
+
 func TestServerCompatible(t *testing.T) {
 	s := NewServer("postgresql://user:pass@localhost:5432/postgres")
 	s.Version = 160000
@@ -395,4 +420,68 @@ func TestServerPlanDeterministicTieBreakAndConcurrentAccess(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+func TestServerCloseIsTerminal(t *testing.T) {
+	s := NewServer("postgresql://u:p@127.0.0.1:1/postgres?sslmode=disable", WithServerConnectTimeout(10))
+	if err := s.initDB(); err != nil {
+		t.Fatalf("initial initDB failed: %v", err)
+	}
+	if s.currentDB() == nil {
+		t.Fatal("expected db to be initialized")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	if s.currentDB() != nil {
+		t.Fatal("expected db to be nil after Close")
+	}
+
+	if err := s.initDB(); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("initDB after Close = %v, want closed error", err)
+	}
+	if err := s.Check(); err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("Check after Close = %v, want closed error", err)
+	}
+	s.Collect(make(chan prometheus.Metric, 8))
+	if db := s.currentDB(); db != nil {
+		_ = db.Close()
+		t.Fatal("Server reopened sql.DB after Close")
+	}
+	if s.Error() == nil || !strings.Contains(s.Error().Error(), "closed") {
+		t.Fatalf("Collect after Close recorded error = %v, want closed error", s.Error())
+	}
+}
+
+func TestServerCheckAndCollectUnlockOnPanic(t *testing.T) {
+	s := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
+	s.beforeScrape = func(context.Context, *Server) error {
+		panic("precheck boom")
+	}
+
+	expectPanic := func(name string, fn func()) {
+		t.Helper()
+		var recovered any
+		func() {
+			defer func() { recovered = recover() }()
+			fn()
+		}()
+		if recovered != "precheck boom" {
+			t.Fatalf("%s recovered = %v, want precheck boom", name, recovered)
+		}
+		// Must not deadlock acquiring s.lock.RLock().
+		done := make(chan string, 1)
+		go func() { done <- s.Name() }()
+		select {
+		case got := <-done:
+			if got != "postgres" {
+				t.Fatalf("%s: Name() after panic = %q, want postgres", name, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: s.lock remained locked after panic", name)
+		}
+	}
+
+	expectPanic("Check", func() { _ = s.Check() })
+	expectPanic("Collect", func() { s.Collect(make(chan prometheus.Metric, 8)) })
 }

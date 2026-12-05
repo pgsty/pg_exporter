@@ -16,8 +16,9 @@ homepage: "https://exp.pgsty.com"
 license: "Apache-2.0 License"
 
 contents:
-  - src: pg_exporter
+  - src: ${PG_EXPORTER_BUILD_PREFIX}pg_exporter
     dst: /usr/bin/pg_exporter
+    expand: true
     file_info:
       mode: 0755
 

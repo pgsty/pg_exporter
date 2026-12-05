@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -21,39 +21,32 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// repoRootDir returns the repository root. go test runs with the package
-// directory as its working directory, so this also holds under -trimpath,
-// where runtime.Caller only reports module-relative paths.
+// repoRootDir skips repository-asset tests in Go-only source distributions.
+// The package working directory is reliable under -trimpath. A Git checkout
+// or any release/config asset makes the rest of the layout mandatory.
 func repoRootDir(t *testing.T) string {
 	t.Helper()
 	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
 	}
-	return root
-}
-
-// readRepoFileOrSkip reads a repository-level file and skips the test when it
-// is absent, e.g. in distribution builds that only ship the Go sources.
-func readRepoFileOrSkip(t *testing.T, rel string) []byte {
-	t.Helper()
-	path := filepath.Join(repoRootDir(t), filepath.FromSlash(rel))
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		t.Skipf("%s not found in this source tree", path)
-	}
+	entries, err := os.ReadDir(root)
 	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
+		t.Fatal(err)
 	}
-	return data
+	for _, entry := range entries {
+		switch entry.Name() {
+		case ".git", ".goreleaser.yml", "Makefile", "Dockerfile", "package", "config", "legacy", "pg_exporter.yml":
+			return root
+		}
+	}
+	t.Skip("Go source tree without repository assets")
+	return ""
 }
 
 func loadConfigDirForTest(t *testing.T, rel string) map[string]*Query {
 	t.Helper()
 	configDir := filepath.Join(repoRootDir(t), filepath.FromSlash(rel))
-	if _, err := os.Stat(configDir); err != nil {
-		t.Skipf("config dir not found: %s: %v", configDir, err)
-	}
 	queries, err := LoadConfig(configDir)
 	if err != nil {
 		t.Fatalf("LoadConfig(%s) failed: %v", configDir, err)
@@ -132,12 +125,45 @@ func TestConfigVersionCoverage(t *testing.T) {
 	})
 }
 
+func TestPgBouncerStatsLoginColumns(t *testing.T) {
+	queries, err := LoadConfig(filepath.Join(repoRootDir(t), "config", "0930-pgbouncer_stat.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version int
+		branch  string
+		columns int
+	}{
+		{12599, "pgbouncer_stat_124", 23},
+		{12600, "pgbouncer_stat_126", 25},
+	} {
+		s := NewServer("postgres://localhost/pgbouncer", WithQueries(queries))
+		s.Version = tc.version
+		s.Plan()
+		if len(s.Collectors) != 1 {
+			t.Fatalf("version %d selected %d SHOW STATS collectors, want 1", tc.version, len(s.Collectors))
+		}
+		q := s.Collectors[0]
+		if q.Branch != tc.branch || len(q.Columns) != tc.columns {
+			t.Errorf("version %d selected %s (%d columns), want %s (%d columns)", tc.version, q.Branch, len(q.Columns), tc.branch, tc.columns)
+		}
+		for name, usage := range map[string]string{"total_client_login_count": COUNTER, "avg_client_login_count": GAUGE} {
+			col := q.Columns[name]
+			if tc.version < 12600 {
+				if col != nil {
+					t.Errorf("%s unexpectedly includes %s", q.Branch, name)
+				}
+			} else if col == nil || col.Usage != usage || q.MetricFullName(col) != "pgbouncer_stat_"+name {
+				t.Errorf("%s must expose pgbouncer_stat_%s as %s", q.Branch, name, usage)
+			}
+		}
+	}
+}
+
 func listSortedYAMLFiles(t *testing.T, dir string, ymlOnly bool) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		t.Skipf("config dir not found in this source tree: %s", dir)
-	}
 	if err != nil {
 		t.Fatalf("ReadDir(%s) failed: %v", dir, err)
 	}
@@ -153,6 +179,54 @@ func listSortedYAMLFiles(t *testing.T, dir string, ymlOnly bool) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+func TestRepositoryAssetGates(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const versions = "TestArchVersionSingleSourceOfTruth"
+	const bundles = "TestMergedConfigsMatchSplitDirectories"
+	const legacy = bundles + "/legacy"
+	for _, tc := range []struct {
+		name, marker, test string
+		wantSkip           bool
+	}{
+		{"source only versions", "", versions, true},
+		{"source only configs", "", bundles, true},
+		{"worktree missing all version files", ".git", versions, false},
+		{"archive missing both config paths", ".goreleaser.yml", legacy, false},
+		{"merged without split", "legacy/pg_exporter.yml", legacy, false},
+		{"split without merged", "legacy/config/example.yml", legacy, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "exporter")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.marker != "" {
+				path := filepath.Join(root, filepath.FromSlash(tc.marker))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), exe, "-test.run", "^"+tc.test+"$", "-test.v")
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if tc.wantSkip {
+				if err != nil || !strings.Contains(string(out), "--- SKIP: "+tc.test) {
+					t.Fatalf("expected source-only skip, got %v\n%s", err, out)
+				}
+			} else if err == nil || !strings.Contains(string(out), "--- FAIL: "+tc.test) {
+				t.Fatalf("expected missing repository assets to fail, got %v\n%s", err, out)
+			}
+		})
+	}
 }
 
 func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
@@ -188,7 +262,11 @@ func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
 				wantBytes = append(wantBytes, content...)
 			}
 
-			mergedContent := readRepoFileOrSkip(t, tc.merged)
+			mergedPath := filepath.Join(root, filepath.FromSlash(tc.merged))
+			mergedContent, err := os.ReadFile(mergedPath)
+			if err != nil {
+				t.Fatalf("read %s (split dir %s exists): %v", tc.merged, tc.dir, err)
+			}
 			if !bytes.Equal(mergedContent, wantBytes) {
 				t.Fatalf("%s is not byte-for-byte generated from %s; run make conf", tc.merged, tc.dir)
 			}
@@ -497,7 +575,11 @@ func TestREADMEBundleCountsMatchConfig(t *testing.T) {
 		}
 	}
 
-	readme := string(readRepoFileOrSkip(t, "README.md"))
+	data, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme := string(data)
 
 	wantSnippets := []string{
 		fmt.Sprintf("**%d distinct metrics** across **%d collector branches** and **%d namespaces**", len(metrics), len(queries), len(namespaces)),

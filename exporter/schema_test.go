@@ -30,11 +30,13 @@ func makeSampleQuery() *Query {
 }
 
 func TestColumnPrometheusValueType(t *testing.T) {
-	if got := (&Column{Name: "g", Usage: GAUGE}).PrometheusValueType(); got != prometheus.GaugeValue {
-		t.Fatalf("gauge type = %v, want GaugeValue", got)
-	}
-	if got := (&Column{Name: "c", Usage: COUNTER}).PrometheusValueType(); got != prometheus.CounterValue {
-		t.Fatalf("counter type = %v, want CounterValue", got)
+	for usage, want := range map[string]prometheus.ValueType{
+		GAUGE: prometheus.GaugeValue, "gauge": prometheus.GaugeValue,
+		COUNTER: prometheus.CounterValue, "Counter": prometheus.CounterValue,
+	} {
+		if got := (&Column{Name: "value", Usage: usage}).PrometheusValueType(); got != want {
+			t.Errorf("PrometheusValueType(%q) = %v, want %v", usage, got, want)
+		}
 	}
 
 	defer func() {

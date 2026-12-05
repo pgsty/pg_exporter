@@ -14,7 +14,7 @@
 > **Advanced [PostgreSQL](https://www.postgresql.org) & [pgBouncer](https://www.pgbouncer.org/) metrics [exporter](https://prometheus.io/docs/instrumenting/exporters/) for [Prometheus](https://prometheus.io/)**
 
 PG Exporter brings ultimate monitoring experience to your PostgreSQL with **declarative config**, **dynamic planning**, and **customizable collectors**. 
-The bundled configuration defines **460 distinct metrics** across **96 collector branches** and **59 namespaces**.
+The bundled configuration defines **462 distinct metrics** across **97 collector branches** and **59 namespaces**.
 Actual time-series counts depend on the PostgreSQL version, enabled collectors, databases, objects, and labels.
 
 Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, which is built upon this exporter by [**Pigsty**](https://pigsty.io).
@@ -52,12 +52,19 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 ### v1.7.0 (unreleased)
 
-- The CLI, HTTP endpoints, bundled collectors, and metric names and labels remain compatible with v1.6.1. Startup and reload continue to follow `.yml` and `.yaml` symlinks to collector directories.
+Tested with **Go 1.27.4**.
+
+- v1.7.0 supports the CLI flags, HTTP routes, metric names and labels from v1.6.1. Startup and reload follow `.yml` and `.yaml` symlinks to collector directories.
+- `/metrics` serves Prometheus text format 1.0.0 when requested explicitly. The default text format is 0.0.4. Edits to `rate_limit` in `--web.config.file` take effect on the next request.
+- With the updated collector YAML, PgBouncer 1.26+ exposes `pgbouncer_stat_total_client_login_count` (successful logins) and `pgbouncer_stat_avg_client_login_count` (logins per second over the last statistics period). Both carry the `datname` label.
 - Fix `/metrics` returning HTTP 500 on PgBouncer 1.8 by recognizing its two-part version number.
 - Every PostgreSQL pool connection starts with the application name resolved by `lib/pq`, defaulting to `pg_exporter` when empty. This saves one SQL round trip per precheck.
 - SQL collectors resolve result columns once per query execution and log each missing scalar column once.
-- Go callers now reload the owning exporter with `(*Exporter).Reload()` and configure package logging atomically via `SetLogger()`. Code that used the global `PgExporter`, `Logger`, the package-level `Reload`, the embedded `*sql.DB` on `Server`, or the global-flag CLI helpers (`ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, `DryRun`) needs updating. The `--url` / `PG_EXPORTER_URL` / `PGURL` / config-path precedence now lives inside `Run()` with no exported replacement, so embedders pass an explicit DSN and `WithConfig` / `WithConfigReader`.
-- Go-level behavior changes: `(*Exporter).Close()` is terminal (later `Collect` emits nothing, `Reload` returns an error, and `CreateServer` / `RemoveServer` are no-ops), and stopping health probing cancels an in-flight probe without publishing its result. `Server.Plan`, `ResetStats`, `Name`, `Error`, and `Compatible` now take the server lock and wait for an in-flight scrape of that server.
+- `pg_exporter/exporter` is an application-internal package whose Go API can change in minor releases. Use `(*Exporter).Reload()` to reload an exporter, `(*Exporter).ReloadFunc` as its HTTP reload handler, and `SetLogger()` to configure package logging atomically.
+- Removed package globals and helpers include `PgExporter`, `ReloadLock`, `Logger`, package-level `Reload` / `ReloadFunc` / `TitleFunc`, `PostgresPrecheck`, `PgbouncerPrecheck`, `ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, and `DryRun`. `Run()` resolves the target URL in order from `--url`, `PG_EXPORTER_URL`, `PGURL`, `PG_EXPORTER_URL_FILE`, then the local default. It checks `--config` before `PG_EXPORTER_CONFIG` and the default config paths. Embedders pass an explicit DSN and use `WithConfig` or `WithConfigReader`.
+- `Server` dropped the embedded `*sql.DB` field (`Server.DB`) and all methods promoted from it. Other removals are `Server.ConnMaxLifetime`, `Server.ExcludeDbnames`, `(*Exporter).Check`, `MetricDesc`, `(*Column).MetricDesc`, `(*Query).MetricList`, `(*Query).HTML`, and `(*Server).ExplainHTML`. The two removed query methods were also available as `(*Collector).MetricList` and `(*Collector).HTML`.
+- `(*Server).ResetQueries` replaces a server's queries and schedules replanning on its next scrape. `(*Column).EffectiveName` returns `Rename` when set and `Name` otherwise. `(*Query).MetricFullName` combines the query name with that effective name to form the metric base name.
+- Go-level behavior changes: `(*Exporter).Close()` is terminal (later `Collect` emits nothing, `Reload` returns an error, and `CreateServer` / `RemoveServer` are no-ops), `(*Server).Close()` is likewise terminal (later `Check` / `Collect` cannot reopen a database pool), and stopping health probing cancels an in-flight probe without publishing its result. `Server.Plan`, `ResetStats`, `Name`, `Error`, and `Compatible` now take the server lock and wait for an in-flight scrape of that server.
 - Config directories skip, with a warning, any symlink that leads back into a directory already being loaded, instead of recursing through the cycle. Queries with equal priority are planned, printed by `--dry-run`, and shown on `/explain` in branch-name order rather than map order.
 
 ### v1.6.1
@@ -66,10 +73,10 @@ Built with **Go 1.27.4**, this maintenance release hardens collector isolation, 
 
 - Preserve URI authority on hostless PostgreSQL URLs (for example `postgresql://?host=/var/run/postgresql`), redact `sslpassword` in logs, and strip conflicting `service` parameters during database discovery.
 - Reject duplicate scalar label sets within a collector before gathering; non-fatal failures let other collectors continue, while histogram-only queries still aggregate repeated labels. Validate `--namespace` at startup and keep invalid internal labels or user build-info overrides from causing panics or misleading metadata.
-- Make removed/replaced child-pool cleanup safe, reject non-finite `scale` / `default`, and repair predicate TTL rendering on the HTML explain page.
+- Make removed/replaced child-pool cleanup safe, reject non-finite `scale` / `default`, and repair predicate TTL rendering in the Go `Query.HTML()` method. The HTTP `/explain` endpoint serves plain text.
 - Fix `pg_table` partitioned-table `age` (`relfrozenxid = 0` no longer reports `2147483647`) and `NULL` scan sums on unindexed tables, `pg_tsdb_hypertable` identifier quoting, `pg_table_size` temp/TOAST schema filtering, `pg_activity` negative clock-skew durations, and collector HELP descriptions.
 - Inject build metadata in `Dockerfile`, add `ExecReload` to `pg_exporter.service`, and expand version-coverage tests across PostgreSQL 10–19 and PgBouncer 1.8–1.26.
-- See the [**v1.6.1 release notes**](https://exp.pgsty.com/release/v1.6.1/) for fixes and upgrade steps. Authoritative manuals and design records live at [**exp.pgsty.com**](https://exp.pgsty.com/docs/).
+- See the [**v1.6.1 release notes**](https://exp.pgsty.com/release/v1.6.1/) for fixes and upgrade steps. Authoritative manuals and design records live at [**exp.pgsty.com**](https://exp.pgsty.com/).
 
 
 --------
@@ -244,6 +251,7 @@ make docker DOCKER_REPO=example/pg_exporter
 ```
 
 Multi-architecture release images are built by [GoReleaser](.goreleaser.yml) together with the other release artifacts.
+Use `make goreleaser-test-release` for a local snapshot. Pushing a stable `vX.Y.Z` tag triggers publication.
 
 
 --------
@@ -346,7 +354,7 @@ Current `pg_exporter` ships 58 collector definition files in [`config/`](config/
 >
 > Legacy historical support for EOL PostgreSQL 9.1–9.6 is maintained separately on `main` in [`legacy/pg_exporter.yml`](legacy/pg_exporter.yml) and is not part of mainline feature development or release packages.
 
-The regular bundle has **58 YAML files** (including the schema reference), **96 query branches**, **59 collector namespaces**, and **460 distinct metric definitions**.
+The regular bundle has **58 YAML files** (including the schema reference), **97 query branches**, **59 collector namespaces**, and **462 distinct metric definitions**.
 Definitions are counted by the final `<collector>_<column or rename>` name across GAUGE, COUNTER, and HISTOGRAM columns; each SQL Histogram counts once before expansion into bucket/count/sum series. Built-in exporter metrics are separate.
 These counts describe the configuration, not one scrape. Version and tag selection determine which definitions run, while database objects and label values determine the number of time series.
 

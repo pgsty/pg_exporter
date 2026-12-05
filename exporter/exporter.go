@@ -285,57 +285,75 @@ func (e *Exporter) CreateServer(dbname string) {
 	}
 	logInfof("spawn new server for database %s : %s", dbname, ShadowPGURL(newDSN))
 
-	e.sLock.Lock()
-	if e.closed {
-		e.sLock.Unlock()
+	var (
+		old       *Server
+		installed bool
+	)
+	func() {
+		e.sLock.Lock()
+		defer e.sLock.Unlock()
+		if e.closed {
+			return
+		}
+		if e.servers == nil {
+			e.servers = make(map[string]*Server)
+		}
+		queries := e.queries
+		factory := e.serverFactory
+		if factory == nil {
+			factory = NewServer
+		}
+		newServer := factory(
+			newDSN,
+			WithQueries(queries),
+			WithConstLabel(e.constLabels),
+			WithCachePolicy(e.disableCache),
+			WithServerTags(e.tags),
+			WithServerConnectTimeout(e.connectTimeout),
+			withForked(true),
+		)
+
+		old = e.servers[dbname]
+		e.servers[dbname] = newServer
+		if old != nil {
+			e.closingWG.Add(1)
+		}
+		installed = true
+	}()
+	if !installed {
 		return
 	}
-	if e.servers == nil {
-		e.servers = make(map[string]*Server)
-	}
-	queries := e.queries
-	factory := e.serverFactory
-	if factory == nil {
-		factory = NewServer
-	}
-	newServer := factory(
-		newDSN,
-		WithQueries(queries),
-		WithConstLabel(e.constLabels),
-		WithCachePolicy(e.disableCache),
-		WithServerTags(e.tags),
-		WithServerConnectTimeout(e.connectTimeout),
-		withForked(true),
-	)
-
-	old := e.servers[dbname]
-	e.servers[dbname] = newServer
-	if old != nil {
-		e.closingWG.Add(1)
-	}
-	logInfof("database %s is installed due to auto-discovery", dbname)
-	e.sLock.Unlock()
-
 	if old != nil {
 		e.closeServerAsync(dbname, old, "replaced")
 	}
+	logInfof("database %s is installed due to auto-discovery", dbname)
 }
 
 // RemoveServer unregisters and asynchronously closes a dropped database Server.
 func (e *Exporter) RemoveServer(dbname string) {
-	e.sLock.Lock()
-	if e.closed {
-		e.sLock.Unlock()
+	var (
+		srv     *Server
+		ok      bool
+		removed bool
+	)
+	func() {
+		e.sLock.Lock()
+		defer e.sLock.Unlock()
+		if e.closed {
+			return
+		}
+		srv, ok = e.servers[dbname]
+		if ok {
+			delete(e.servers, dbname)
+			if srv != nil {
+				e.closingWG.Add(1)
+			}
+		}
+		removed = true
+	}()
+	if !removed {
 		return
 	}
-	srv, ok := e.servers[dbname]
-	if ok {
-		delete(e.servers, dbname)
-		if srv != nil {
-			e.closingWG.Add(1)
-		}
-	}
-	e.sLock.Unlock()
 
 	if ok && srv != nil {
 		e.closeServerAsync(dbname, srv, "removed")
