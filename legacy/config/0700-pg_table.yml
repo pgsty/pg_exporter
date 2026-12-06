@@ -16,7 +16,7 @@ pg_table_94:
         LEFT JOIN pg_stat_user_tables psut ON psut.relid = c.oid LEFT JOIN pg_statio_user_tables psio ON psio.relid = c.oid
     WHERE nsp.nspname !~ '^pg_' AND nsp.nspname !~ '^_' AND nsp.nspname !~ '^timescaledb' AND nsp.nspname !~ '^citus' AND nsp.nspname !~ '^columnar'
         AND nsp.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor') AND c.relkind = ANY (ARRAY ['r','m','t','p'])
-    ORDER BY c.relpages DESC LIMIT 256;
+    ORDER BY c.relpages DESC, c.oid LIMIT 256;
 
   ttl: 10
   timeout: 2
@@ -77,7 +77,7 @@ pg_table_91:
         LEFT JOIN pg_stat_user_tables psut ON psut.relid = c.oid LEFT JOIN pg_statio_user_tables psio ON psio.relid = c.oid
     WHERE nsp.nspname !~ '^pg_' AND nsp.nspname !~ '^_' AND nsp.nspname !~ '^timescaledb' AND nsp.nspname !~ '^citus' AND nsp.nspname !~ '^columnar'
         AND nsp.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor') AND c.relkind = ANY (ARRAY ['r','m','t','p'])
-    ORDER BY c.relpages DESC LIMIT 256;
+    ORDER BY c.relpages DESC, c.oid LIMIT 256;
 
   ttl: 10
   timeout: 2

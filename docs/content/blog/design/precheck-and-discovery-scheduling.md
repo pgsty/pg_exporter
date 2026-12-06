@@ -6,13 +6,13 @@ lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
-summary: "v1.7.0: 1-RTT PostgreSQL prechecks, staggered 10–12 minute connection lifetimes, unreachable short-circuiting, and bounded 4-worker peripheral database scrapes."
+summary: "The v1.7.0 candidate uses one-round-trip prechecks, staggered connection recycling and up to four concurrent database scrapes. Known databases keep collecting through a main database catalog error."
 ---
 
 > **Status:** Implemented, unreleased (pending v1.7.0).<br>
 > **Decision / Last verification:** 2026-12-06.<br>
-> **Scope:** Local `main` targeting v1.7.0 with Go 1.27.4 and `github.com/lib/pq` v1.12.3, covering PostgreSQL precheck queries, connection-pool lifetime, primary-unreachable fallback for auto-discovered databases, and peripheral database scrape scheduling.<br>
-> **Delivery:** Implemented and verified locally with Go race tests, `make check`, live disposable PostgreSQL 18.7 multi-database scrapes, and `make docs-check`. Not yet pushed, tagged, packaged, deployed, or verified under production load.
+> **Scope:** `main` targeting v1.7.0 with Go 1.27.4 and `github.com/lib/pq` v1.12.3. Covers PostgreSQL prechecks, connection lifetime, scheduling of discovered databases, and sampling and privileges for the bundled table, index, and sequence collectors.<br>
+> **Delivery:** Implemented on `main`. Go race tests, live multi-database scrapes, documentation checks, and local snapshot archive, RPM, and DEB checks passed. The stable v1.7.0 tag and packages, deployment, and production verification are pending.
 
 ## Context {#context}
 
@@ -46,12 +46,11 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
 - Connections stay warm across 300-second collectors such as `pg_table_size`, while still recycling every 10–12 minutes to bound PostgreSQL backend `CacheMemoryContext` growth and pick up graceful DNS/VIP updates.
 - On a disposable PostgreSQL 18.7 instance with 2,000 tables and 4,000 indexes, keeping the backend warm cut `pg_table_size` shared buffer hits from **127,808 (168.7 ms)** on a cold backend to **279 (109.4 ms)** on a warm backend.
 
-### 3. Short-circuit peripheral databases when primary precheck fails
+### 3. Keep failures within the affected database
 
-`Server.collect` returns whether the target passed its precheck (`answered`). In `Exporter.collect`, peripheral databases run only when the primary target passed precheck and the request context is still live.
+Discovery keeps the database list from the last successful main precheck. If the main database loses access to a catalog such as `pg_extension` (`42501`), the main scrape reports `pg_up 0`. Previously discovered databases still get their own prechecks and collectors. The same rule applies to a database-specific login error, a metadata query timeout, or a fatal collector error. Newly created databases join the list on the next successful precheck. At startup the list is empty until discovery first succeeds.
 
-- **Primary unreachable (`beforeScrape` fails):** peripheral databases are skipped immediately for that pass, preventing `N × connect_timeout` stalls during an instance outage and allowing `/metrics` to report `pg_up 0` promptly.
-- **Primary reachable, fatal collector fails:** `answered` is `true`, so peripheral databases still collect while the main target reports `pg_up 0`.
+The exporter skips the remaining databases for the pass if the main precheck failed to dial the shared endpoint or PostgreSQL reported that it cannot accept connections (`57P03`). On a multi-host DSN, every reported host failure must meet that condition. A canceled request stops queued work as usual. This decision uses the precheck error and adds no probe to the scrape path.
 
 ### 4. Bounded concurrency (4) for auto-discovered databases
 
@@ -59,8 +58,20 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
 
 - With 0 or 1 peripheral databases, no worker goroutines are spawned.
 - With 2 or more peripheral databases, up to 4 databases collect concurrently. Each peripheral `Server` has its own `MaxConn = 1` pool and `Server.lock`, so parallel peripheral work never contends with the main target's 3-slot pool or independent 1-second health probe.
-- Within each database (primary and every peripheral database), collectors remain strictly serial in deterministic `(Priority, Branch)` order.
+- Within each database, fatal collectors run first. Each group runs serially in deterministic `(Priority, Branch)` order.
 - Under request cancellation or budget expiry, workers stop picking up queued databases immediately. Up to 4 already-started peripheral databases obey the existing [scrape lifetime](/design/scrape-lifetime/) rule: a started positive-timeout collector finishes within its own deadline and caches its result, while a negative-timeout collector cancels with the request.
+
+### 5. Catalog permissions and stable sampling
+
+The main configuration reads PostgreSQL statistics views for table, index, and sequence metrics. Direct reads of `pg_index` or `pg_sequence` made otherwise readable metrics disappear on installations with restricted catalog grants. Table statistics are looked up by OID after selecting the 256 tables with the most pages. The 512 indexes with the most entries read use the same ascending OID tie-breaker. At upgrade, ties at either cutoff can change which objects appear. Sequences are sampled in OID order up to the existing limit of 128. The role needs `USAGE` or `SELECT` on a sequence to read its last value. Without either, the exporter publishes `NaN` for that value and still reports its I/O counters.
+
+The table shows median SQL execution times in milliseconds on a warm PostgreSQL 18.7 backend with 2,000 tables, 4,000 indexes, and 300 sequences.
+
+| Collector | Before optimization | Direct catalog reads (`921755f`) | With statistics views |
+|---|---:|---:|---:|
+| `pg_table` | 12.52 | 1.45 | 2.37 |
+| `pg_index` | 13.68 | 3.23 | 5.45 |
+| `pg_seq` | 0.28 | 0.15 | 0.13 |
 
 ## Alternatives and Non-Goals {#alternatives-and-non-goals}
 
@@ -78,9 +89,11 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
   - 1-query primary precheck, version/eligibility replanning, and partial-failure state preservation (`TestPrecheckReplansOnEligibilityChanges`);
   - `pg_database`-free forked precheck and explicit `onDatabaseChange` fallback (`TestForkedPrecheckSkipsDatabaseList`);
   - deterministic staggered connection lifetimes in `[10m, 12m)` (`TestServerConnLifetimeStaggered`);
-  - primary precheck failure short-circuiting vs reachable primary fatal-query continuation (`TestPrimaryUnreachableSkipsPeripheralDatabases`);
+  - discovered database samples and main error accounting across catalog errors, deadlines, failed dials, multi-host errors, fatal collector errors, and recovery (`TestPrimaryFailureScope`);
   - bounded concurrency capped at 4, cancellation stopping queued databases, and `RemoveServer` teardown safety while all 4 worker slots are occupied (`TestPeripheralServersBoundedConcurrencyAndCancellation`, `TestExporterCollectMetricsAndLifecycle`).
 - Live disposable PostgreSQL 18.7 verification exercises real auto-discovery across multiple databases, bounded concurrent scrapes, primary stop/restart recovery, and full default bundle collection.
+- The Docker CI test scrapes the bundled configuration after revoking catalog privileges. It checks the exact 256 tables, 512 indexes, and 128 sequences, including a restricted sequence. A new sequence value in the child database must reach `/metrics` while the main database reports `pg_up 0`.
+- Under a monitoring login, all published columns of the affected collectors matched the pre-optimization SQL for fixtures below the limits. This was checked on PostgreSQL 9.1–9.6 with the legacy configuration, each PostgreSQL major from 10 to 19 with the main configuration, and a PostgreSQL 18.7 physical standby.
 
 ## Related Design Records {#related}
 

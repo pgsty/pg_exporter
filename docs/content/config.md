@@ -268,7 +268,9 @@ Cache TTLs and timeouts reject NaN, infinity, and positive values that overflow 
 
 ### Request Lifetime {#request-lifetime}
 
-Since v1.6.0, at most two metrics requests are admitted across collection, waiting, and response writing. Scrape passes are serialized; the second request waits within its remaining budget, and further requests receive HTTP 503. Within a pass, the main target scrapes serially and up to four auto-discovered databases collect concurrently; if the main precheck cannot reach the instance, discovered databases are skipped. The budget is 30 seconds, shortened by a valid positive finite `X-Prometheus-Scrape-Timeout-Seconds` header. A canceled waiter executes no SQL.
+Since v1.6.0, at most two metrics requests are admitted across collection, waiting, and response writing. Scrape passes run one at a time. The second request waits within its remaining budget, and further requests receive HTTP 503. The budget is 30 seconds, shortened by a valid positive finite `X-Prometheus-Scrape-Timeout-Seconds` header. A canceled waiter executes no SQL.
+
+**In v1.7.0 (unreleased)**, each database still runs its collectors serially. After the main database finishes, up to four discovered databases use their own single-connection pools concurrently. A metadata timeout in the main database leaves time in the request budget available to previously discovered databases.
 
 Cancellation stops starting additional queued collectors or databases. A started collector with a positive timeout finishes its predicate chain and main SQL within their shared deadline and caches the result normally. A negative timeout removes that deadline: the query then follows request cancellation. An interrupted collection returns 503 if the connection still permits a response. Driver/network delays mean these deadlines are not hard wall-clock limits; configure the DSN `connect_timeout` for connection handshakes.
 

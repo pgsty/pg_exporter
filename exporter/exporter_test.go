@@ -6,6 +6,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -695,38 +697,77 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 	})
 }
 
-func TestPrimaryUnreachableSkipsPeripheralDatabases(t *testing.T) {
-	t.Run("precheck failure short-circuits peripheral databases", func(t *testing.T) {
-		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
-		primary.beforeScrape = func(context.Context, *Server) error {
-			return errors.New("connection refused")
-		}
-
-		var childCalls atomic.Int32
-		servers := make(map[string]*Server, 3)
-		for i := range 3 {
-			name := fmt.Sprintf("app%d", i)
-			child := NewServer(fmt.Sprintf("postgresql://u:p@localhost:5432/%s?sslmode=disable", name), withForked(true))
-			child.beforeScrape = func(context.Context, *Server) error {
-				childCalls.Add(1)
-				return nil
+func TestPrimaryFailureScope(t *testing.T) {
+	t.Run("retain the last discovered database across failed prechecks", func(t *testing.T) {
+		const dsn = "postgresql://monitor@localhost/postgres?sslmode=disable"
+		var precheckErr error
+		primary := NewServer(dsn)
+		primary.db = openStubDB(t, stubDBOpts{query: func(context.Context, string) (driver.Rows, error) {
+			if precheckErr != nil {
+				return nil, precheckErr
 			}
+			return &stubRows{
+				columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
+				values:  [][]driver.Value{{int64(180007), "postgres", "monitor", false, "{postgres,app}", "{public}", "{plpgsql}"}},
+			}, nil
+		}})
+		e := &Exporter{dsn: dsn, server: primary, serverFactory: func(dsn string, opts ...ServerOpt) *Server {
+			child := NewServer(dsn, opts...)
+			child.beforeScrape = func(context.Context, *Server) error { return nil }
 			child.Planned = true
-			servers[name] = child
-		}
-
-		e := &Exporter{server: primary, servers: servers}
+			child.Collectors = []*Collector{makeCachedCollectorForServer(child, "child_sample", 7)}
+			return child
+		}}
+		primary.onDatabaseChange = e.OnDatabaseChange
 		e.setupInternalMetrics()
-		e.Collect(make(chan prometheus.Metric, 64))
+		t.Cleanup(e.Close)
+		reg := prometheus.NewRegistry()
+		reg.MustRegister(e)
 
-		if childCalls.Load() != 0 {
-			t.Fatalf("peripheral databases ran %d times when primary precheck failed, want 0", childCalls.Load())
-		}
-		if got := readGauge(t, e.metrics.up); got != 0 {
-			t.Fatalf("pg_up = %v, want 0", got)
-		}
-		if got := readCounter(t, e.metrics.scrapeErrorCount); got != 1 {
-			t.Fatalf("scrape_error_count = %v, want 1", got)
+		dial := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+		denied := &pq.Error{Code: "42501"}
+		starting := &pq.Error{Code: "57P03"}
+		for _, tc := range []struct {
+			name      string
+			err       error
+			wantChild bool
+		}{
+			{"discover", nil, true},
+			{"catalog access denied", denied, true},
+			{"database missing", &pq.Error{Code: "3D000"}, true},
+			{"metadata deadline", context.DeadlineExceeded, true},
+			{"connection lost during read", &net.OpError{Op: "read", Err: io.EOF}, true},
+			{"dial failed", dial, false},
+			{"instance starting", starting, false},
+			{"all hosts unavailable", errors.Join(dial, starting), false},
+			{"one host answered", errors.Join(dial, denied), true},
+			{"recovered", nil, true},
+		} {
+			precheckErr = tc.err
+			prevErrors := readCounter(t, e.metrics.scrapeErrorCount)
+			families, err := reg.Gather()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotChild bool
+			for _, f := range families {
+				if f.GetName() == "child_sample_value" {
+					gotChild = len(f.Metric) == 1 && f.Metric[0].GetGauge().GetValue() == 7
+				}
+			}
+			if gotChild != tc.wantChild {
+				t.Errorf("%s: got child sample = %v, want %v", tc.name, gotChild, tc.wantChild)
+			}
+			wantUp, wantErrors := 1.0, prevErrors
+			if tc.err != nil {
+				wantUp, wantErrors = 0, prevErrors+1
+			}
+			if got := readGauge(t, e.metrics.up); got != wantUp {
+				t.Errorf("%s: pg_up = %v, want %v", tc.name, got, wantUp)
+			}
+			if got := readCounter(t, e.metrics.scrapeErrorCount); got != wantErrors {
+				t.Errorf("%s: scrape_error_count = %v, want %v", tc.name, got, wantErrors)
+			}
 		}
 	})
 

@@ -6,52 +6,39 @@ pg_table_18:
   desc: PostgreSQL table metrics v18+
   query: |-
     SELECT CURRENT_CATALOG AS datname, t.nspname || '.' || t.relname AS relname, t.oid AS relid, ascii(t.relkind) AS kind,
-       t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
-       CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
-       pg_stat_get_numscans(t.oid) AS seq_scan,
-       pg_stat_get_tuples_returned(t.oid) AS seq_tup_read,
-       idx.idx_scan,
-       idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.oid) AS idx_tup_fetch,
-       COALESCE(pg_stat_get_numscans(t.oid), 0) + COALESCE(idx.idx_scan, 0) AS tbl_scan,
-       COALESCE(pg_stat_get_tuples_returned(t.oid), 0) + COALESCE(idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.oid), 0) AS tup_read,
-       pg_stat_get_tuples_inserted(t.oid) AS n_tup_ins,
-       pg_stat_get_tuples_updated(t.oid) AS n_tup_upd,
-       pg_stat_get_tuples_deleted(t.oid) AS n_tup_del,
-       COALESCE(pg_stat_get_tuples_inserted(t.oid), 0) + COALESCE(pg_stat_get_tuples_updated(t.oid), 0) + COALESCE(pg_stat_get_tuples_deleted(t.oid), 0) AS n_tup_mod,
-       pg_stat_get_tuples_hot_updated(t.oid) AS n_tup_hot_upd,
-       pg_stat_get_tuples_newpage_updated(t.oid) AS n_tup_newpage_upd,
-       pg_stat_get_live_tuples(t.oid) AS n_live_tup,
-       pg_stat_get_dead_tuples(t.oid) AS n_dead_tup,
-       pg_stat_get_mod_since_analyze(t.oid) AS n_mod_since_analyze,
-       pg_stat_get_ins_since_vacuum(t.oid) AS n_ins_since_vacuum,
-       pg_stat_get_vacuum_count(t.oid) AS vacuum_count,
-       pg_stat_get_autovacuum_count(t.oid) AS autovacuum_count,
-       pg_stat_get_analyze_count(t.oid) AS analyze_count,
-       pg_stat_get_autoanalyze_count(t.oid) AS autoanalyze_count,
-       pg_stat_get_total_vacuum_time(t.oid) AS vacuum_time,
-       pg_stat_get_total_autovacuum_time(t.oid) AS autovacuum_time,
-       pg_stat_get_total_analyze_time(t.oid) AS analyze_time,
-       pg_stat_get_total_autoanalyze_time(t.oid) AS autoanalyze_time,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_fetched(t.oid) - pg_stat_get_blocks_hit(t.oid) END AS heap_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_hit(t.oid) END AS heap_blks_hit,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_read END AS idx_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_hit END AS idx_blks_hit
+           t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
+           CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
+           s.seq_scan, s.seq_tup_read, s.idx_scan, s.idx_tup_fetch,
+           COALESCE(s.seq_scan, 0) + COALESCE(s.idx_scan, 0) AS tbl_scan,
+           COALESCE(s.seq_tup_read, 0) + COALESCE(s.idx_tup_fetch, 0) AS tup_read,
+           s.n_tup_ins, s.n_tup_upd, s.n_tup_del,
+           COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0) AS n_tup_mod,
+           s.n_tup_hot_upd, s.n_tup_newpage_upd, s.n_live_tup, s.n_dead_tup,
+           s.n_mod_since_analyze, s.n_ins_since_vacuum,
+           s.vacuum_count, s.autovacuum_count, s.analyze_count, s.autoanalyze_count,
+           s.total_vacuum_time AS vacuum_time, s.total_autovacuum_time AS autovacuum_time,
+           s.total_analyze_time AS analyze_time, s.total_autoanalyze_time AS autoanalyze_time,
+           io.heap_blks_read, io.heap_blks_hit, io.idx_blks_read, io.idx_blks_hit
     FROM (
-       SELECT c.oid, nsp.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts
-       FROM pg_class c JOIN pg_namespace nsp ON c.relnamespace = nsp.oid
-       WHERE nsp.nspname !~ '^pg_' AND nsp.nspname !~ '^_' AND nsp.nspname !~ '^timescaledb' AND nsp.nspname !~ '^citus' AND nsp.nspname !~ '^columnar'
-           AND nsp.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
-           AND c.relkind = ANY (ARRAY['r','m','t','p'])
-       ORDER BY c.relpages DESC LIMIT 256
+        SELECT c.oid, n.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname !~ '^pg_' AND n.nspname !~ '^_' AND n.nspname !~ '^timescaledb' AND n.nspname !~ '^citus' AND n.nspname !~ '^columnar'
+          AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor') AND c.relkind IN ('r','m','t','p')
+        ORDER BY c.relpages DESC, c.oid LIMIT 256
     ) t
     LEFT JOIN LATERAL (
-       SELECT sum(pg_stat_get_numscans(i.indexrelid))::bigint AS idx_scan,
-              sum(pg_stat_get_tuples_fetched(i.indexrelid))::bigint AS idx_tup_fetch_sum,
-              sum(pg_stat_get_blocks_fetched(i.indexrelid) - pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_read,
-              sum(pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_hit
-       FROM pg_index i WHERE i.indrelid = t.oid
-    ) idx ON true
-    ORDER BY t.relpages DESC;
+        SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del,
+               n_tup_hot_upd, n_tup_newpage_upd, n_live_tup, n_dead_tup,
+               n_mod_since_analyze, n_ins_since_vacuum,
+               vacuum_count, autovacuum_count, analyze_count, autoanalyze_count,
+               total_vacuum_time, total_autovacuum_time, total_analyze_time, total_autoanalyze_time
+        FROM pg_catalog.pg_stat_user_tables WHERE relid = t.oid LIMIT 1
+    ) s ON true
+    LEFT JOIN LATERAL (
+        SELECT heap_blks_read, heap_blks_hit, idx_blks_read, idx_blks_hit
+        FROM pg_catalog.pg_statio_user_tables WHERE relid = t.oid LIMIT 1
+    ) io ON true
+    ORDER BY t.relpages DESC, t.oid;
 
   ttl: 10
   timeout: 2
@@ -100,48 +87,36 @@ pg_table_16:
   desc: PostgreSQL table metrics 16-17
   query: |-
     SELECT CURRENT_CATALOG AS datname, t.nspname || '.' || t.relname AS relname, t.oid AS relid, ascii(t.relkind) AS kind,
-       t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
-       CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
-       pg_stat_get_numscans(t.oid) AS seq_scan,
-       pg_stat_get_tuples_returned(t.oid) AS seq_tup_read,
-       idx.idx_scan,
-       idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.oid) AS idx_tup_fetch,
-       COALESCE(pg_stat_get_numscans(t.oid), 0) + COALESCE(idx.idx_scan, 0) AS tbl_scan,
-       COALESCE(pg_stat_get_tuples_returned(t.oid), 0) + COALESCE(idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.oid), 0) AS tup_read,
-       pg_stat_get_tuples_inserted(t.oid) AS n_tup_ins,
-       pg_stat_get_tuples_updated(t.oid) AS n_tup_upd,
-       pg_stat_get_tuples_deleted(t.oid) AS n_tup_del,
-       COALESCE(pg_stat_get_tuples_inserted(t.oid), 0) + COALESCE(pg_stat_get_tuples_updated(t.oid), 0) + COALESCE(pg_stat_get_tuples_deleted(t.oid), 0) AS n_tup_mod,
-       pg_stat_get_tuples_hot_updated(t.oid) AS n_tup_hot_upd,
-       pg_stat_get_tuples_newpage_updated(t.oid) AS n_tup_newpage_upd,
-       pg_stat_get_live_tuples(t.oid) AS n_live_tup,
-       pg_stat_get_dead_tuples(t.oid) AS n_dead_tup,
-       pg_stat_get_mod_since_analyze(t.oid) AS n_mod_since_analyze,
-       pg_stat_get_ins_since_vacuum(t.oid) AS n_ins_since_vacuum,
-       pg_stat_get_vacuum_count(t.oid) AS vacuum_count,
-       pg_stat_get_autovacuum_count(t.oid) AS autovacuum_count,
-       pg_stat_get_analyze_count(t.oid) AS analyze_count,
-       pg_stat_get_autoanalyze_count(t.oid) AS autoanalyze_count,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_fetched(t.oid) - pg_stat_get_blocks_hit(t.oid) END AS heap_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_hit(t.oid) END AS heap_blks_hit,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_read END AS idx_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_hit END AS idx_blks_hit
+           t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
+           CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
+           s.seq_scan, s.seq_tup_read, s.idx_scan, s.idx_tup_fetch,
+           COALESCE(s.seq_scan, 0) + COALESCE(s.idx_scan, 0) AS tbl_scan,
+           COALESCE(s.seq_tup_read, 0) + COALESCE(s.idx_tup_fetch, 0) AS tup_read,
+           s.n_tup_ins, s.n_tup_upd, s.n_tup_del,
+           COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0) AS n_tup_mod,
+           s.n_tup_hot_upd, s.n_tup_newpage_upd, s.n_live_tup, s.n_dead_tup,
+           s.n_mod_since_analyze, s.n_ins_since_vacuum,
+           s.vacuum_count, s.autovacuum_count, s.analyze_count, s.autoanalyze_count,
+           io.heap_blks_read, io.heap_blks_hit, io.idx_blks_read, io.idx_blks_hit
     FROM (
-       SELECT c.oid, nsp.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts
-       FROM pg_class c JOIN pg_namespace nsp ON c.relnamespace = nsp.oid
-       WHERE nsp.nspname !~ '^pg_' AND nsp.nspname !~ '^_' AND nsp.nspname !~ '^timescaledb' AND nsp.nspname !~ '^citus' AND nsp.nspname !~ '^columnar'
-           AND nsp.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
-           AND c.relkind = ANY (ARRAY['r','m','t','p'])
-       ORDER BY c.relpages DESC LIMIT 256
+        SELECT c.oid, n.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname !~ '^pg_' AND n.nspname !~ '^_' AND n.nspname !~ '^timescaledb' AND n.nspname !~ '^citus' AND n.nspname !~ '^columnar'
+          AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor') AND c.relkind IN ('r','m','t','p')
+        ORDER BY c.relpages DESC, c.oid LIMIT 256
     ) t
     LEFT JOIN LATERAL (
-       SELECT sum(pg_stat_get_numscans(i.indexrelid))::bigint AS idx_scan,
-              sum(pg_stat_get_tuples_fetched(i.indexrelid))::bigint AS idx_tup_fetch_sum,
-              sum(pg_stat_get_blocks_fetched(i.indexrelid) - pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_read,
-              sum(pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_hit
-       FROM pg_index i WHERE i.indrelid = t.oid
-    ) idx ON true
-    ORDER BY t.relpages DESC;
+        SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del,
+               n_tup_hot_upd, n_tup_newpage_upd, n_live_tup, n_dead_tup,
+               n_mod_since_analyze, n_ins_since_vacuum,
+               vacuum_count, autovacuum_count, analyze_count, autoanalyze_count
+        FROM pg_catalog.pg_stat_user_tables WHERE relid = t.oid LIMIT 1
+    ) s ON true
+    LEFT JOIN LATERAL (
+        SELECT heap_blks_read, heap_blks_hit, idx_blks_read, idx_blks_hit
+        FROM pg_catalog.pg_statio_user_tables WHERE relid = t.oid LIMIT 1
+    ) io ON true
+    ORDER BY t.relpages DESC, t.oid;
 
   ttl: 10
   timeout: 2
@@ -187,49 +162,36 @@ pg_table_13:
   desc: PostgreSQL table metrics 13-15 (with n_ins_since_vacuum)
   query: |-
     SELECT CURRENT_CATALOG AS datname, t.nspname || '.' || t.relname AS relname, t.oid AS relid, ascii(t.relkind) AS kind,
-       t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
-       CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
-       pg_stat_get_numscans(t.stats_oid) AS seq_scan,
-       pg_stat_get_tuples_returned(t.stats_oid) AS seq_tup_read,
-       idx.idx_scan,
-       idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.stats_oid) AS idx_tup_fetch,
-       COALESCE(pg_stat_get_numscans(t.stats_oid), 0) + COALESCE(idx.idx_scan, 0) AS tbl_scan,
-       COALESCE(pg_stat_get_tuples_returned(t.stats_oid), 0) + COALESCE(idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.stats_oid), 0) AS tup_read,
-       pg_stat_get_tuples_inserted(t.stats_oid) AS n_tup_ins,
-       pg_stat_get_tuples_updated(t.stats_oid) AS n_tup_upd,
-       pg_stat_get_tuples_deleted(t.stats_oid) AS n_tup_del,
-       COALESCE(pg_stat_get_tuples_inserted(t.stats_oid), 0) + COALESCE(pg_stat_get_tuples_updated(t.stats_oid), 0) + COALESCE(pg_stat_get_tuples_deleted(t.stats_oid), 0) AS n_tup_mod,
-       pg_stat_get_tuples_hot_updated(t.stats_oid) AS n_tup_hot_upd,
-       pg_stat_get_live_tuples(t.stats_oid) AS n_live_tup,
-       pg_stat_get_dead_tuples(t.stats_oid) AS n_dead_tup,
-       pg_stat_get_mod_since_analyze(t.stats_oid) AS n_mod_since_analyze,
-       pg_stat_get_ins_since_vacuum(t.stats_oid) AS n_ins_since_vacuum,
-       pg_stat_get_vacuum_count(t.stats_oid) AS vacuum_count,
-       pg_stat_get_autovacuum_count(t.stats_oid) AS autovacuum_count,
-       pg_stat_get_analyze_count(t.stats_oid) AS analyze_count,
-       pg_stat_get_autoanalyze_count(t.stats_oid) AS autoanalyze_count,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_fetched(t.oid) - pg_stat_get_blocks_hit(t.oid) END AS heap_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_hit(t.oid) END AS heap_blks_hit,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_read END AS idx_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_hit END AS idx_blks_hit
+           t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
+           CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
+           s.seq_scan, s.seq_tup_read, s.idx_scan, s.idx_tup_fetch,
+           COALESCE(s.seq_scan, 0) + COALESCE(s.idx_scan, 0) AS tbl_scan,
+           COALESCE(s.seq_tup_read, 0) + COALESCE(s.idx_tup_fetch, 0) AS tup_read,
+           s.n_tup_ins, s.n_tup_upd, s.n_tup_del,
+           COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0) AS n_tup_mod,
+           s.n_tup_hot_upd, s.n_live_tup, s.n_dead_tup,
+           s.n_mod_since_analyze, s.n_ins_since_vacuum,
+           s.vacuum_count, s.autovacuum_count, s.analyze_count, s.autoanalyze_count,
+           io.heap_blks_read, io.heap_blks_hit, io.idx_blks_read, io.idx_blks_hit
     FROM (
-       SELECT c.oid, nsp.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts,
-              -- pg_stat_all_tables includes partitioned parents starting in PG14.
-              CASE WHEN c.relkind <> 'p' OR current_setting('server_version_num')::int >= 140000 THEN c.oid END AS stats_oid
-       FROM pg_class c JOIN pg_namespace nsp ON c.relnamespace = nsp.oid
-       WHERE nsp.nspname !~ '^pg_' AND nsp.nspname !~ '^_' AND nsp.nspname !~ '^timescaledb' AND nsp.nspname !~ '^citus' AND nsp.nspname !~ '^columnar'
-           AND nsp.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
-           AND c.relkind = ANY (ARRAY['r','m','t','p'])
-       ORDER BY c.relpages DESC LIMIT 256
+        SELECT c.oid, n.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname !~ '^pg_' AND n.nspname !~ '^_' AND n.nspname !~ '^timescaledb' AND n.nspname !~ '^citus' AND n.nspname !~ '^columnar'
+          AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor') AND c.relkind IN ('r','m','t','p')
+        ORDER BY c.relpages DESC, c.oid LIMIT 256
     ) t
     LEFT JOIN LATERAL (
-       SELECT sum(pg_stat_get_numscans(i.indexrelid))::bigint AS idx_scan,
-              sum(pg_stat_get_tuples_fetched(i.indexrelid))::bigint AS idx_tup_fetch_sum,
-              sum(pg_stat_get_blocks_fetched(i.indexrelid) - pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_read,
-              sum(pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_hit
-       FROM pg_index i WHERE i.indrelid = t.stats_oid
-    ) idx ON true
-    ORDER BY t.relpages DESC;
+        SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del,
+               n_tup_hot_upd, n_live_tup, n_dead_tup,
+               n_mod_since_analyze, n_ins_since_vacuum,
+               vacuum_count, autovacuum_count, analyze_count, autoanalyze_count
+        FROM pg_catalog.pg_stat_user_tables WHERE relid = t.oid LIMIT 1
+    ) s ON true
+    LEFT JOIN LATERAL (
+        SELECT heap_blks_read, heap_blks_hit, idx_blks_read, idx_blks_hit
+        FROM pg_catalog.pg_statio_user_tables WHERE relid = t.oid LIMIT 1
+    ) io ON true
+    ORDER BY t.relpages DESC, t.oid;
 
   ttl: 10
   timeout: 2
@@ -274,48 +236,36 @@ pg_table_10:
   desc: PostgreSQL table metrics 9.4-12
   query: |-
     SELECT CURRENT_CATALOG AS datname, t.nspname || '.' || t.relname AS relname, t.oid AS relid, ascii(t.relkind) AS kind,
-       t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
-       CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
-       pg_stat_get_numscans(t.stats_oid) AS seq_scan,
-       pg_stat_get_tuples_returned(t.stats_oid) AS seq_tup_read,
-       idx.idx_scan,
-       idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.stats_oid) AS idx_tup_fetch,
-       COALESCE(pg_stat_get_numscans(t.stats_oid), 0) + COALESCE(idx.idx_scan, 0) AS tbl_scan,
-       COALESCE(pg_stat_get_tuples_returned(t.stats_oid), 0) + COALESCE(idx.idx_tup_fetch_sum + pg_stat_get_tuples_fetched(t.stats_oid), 0) AS tup_read,
-       pg_stat_get_tuples_inserted(t.stats_oid) AS n_tup_ins,
-       pg_stat_get_tuples_updated(t.stats_oid) AS n_tup_upd,
-       pg_stat_get_tuples_deleted(t.stats_oid) AS n_tup_del,
-       COALESCE(pg_stat_get_tuples_inserted(t.stats_oid), 0) + COALESCE(pg_stat_get_tuples_updated(t.stats_oid), 0) + COALESCE(pg_stat_get_tuples_deleted(t.stats_oid), 0) AS n_tup_mod,
-       pg_stat_get_tuples_hot_updated(t.stats_oid) AS n_tup_hot_upd,
-       pg_stat_get_live_tuples(t.stats_oid) AS n_live_tup,
-       pg_stat_get_dead_tuples(t.stats_oid) AS n_dead_tup,
-       pg_stat_get_mod_since_analyze(t.stats_oid) AS n_mod_since_analyze,
-       pg_stat_get_vacuum_count(t.stats_oid) AS vacuum_count,
-       pg_stat_get_autovacuum_count(t.stats_oid) AS autovacuum_count,
-       pg_stat_get_analyze_count(t.stats_oid) AS analyze_count,
-       pg_stat_get_autoanalyze_count(t.stats_oid) AS autoanalyze_count,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_fetched(t.oid) - pg_stat_get_blocks_hit(t.oid) END AS heap_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN pg_stat_get_blocks_hit(t.oid) END AS heap_blks_hit,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_read END AS idx_blks_read,
-       CASE WHEN t.relkind <> 'p' THEN idx.idx_blks_hit END AS idx_blks_hit
+           t.relpages AS pages, t.reltuples AS tuples, t.relfrozenxid AS frozenxid,
+           CASE WHEN t.relfrozenxid = '0'::xid THEN 0 ELSE age(t.relfrozenxid) END AS age, t.relnatts AS ncols,
+           s.seq_scan, s.seq_tup_read, s.idx_scan, s.idx_tup_fetch,
+           COALESCE(s.seq_scan, 0) + COALESCE(s.idx_scan, 0) AS tbl_scan,
+           COALESCE(s.seq_tup_read, 0) + COALESCE(s.idx_tup_fetch, 0) AS tup_read,
+           s.n_tup_ins, s.n_tup_upd, s.n_tup_del,
+           COALESCE(s.n_tup_ins, 0) + COALESCE(s.n_tup_upd, 0) + COALESCE(s.n_tup_del, 0) AS n_tup_mod,
+           s.n_tup_hot_upd, s.n_live_tup, s.n_dead_tup,
+           s.n_mod_since_analyze,
+           s.vacuum_count, s.autovacuum_count, s.analyze_count, s.autoanalyze_count,
+           io.heap_blks_read, io.heap_blks_hit, io.idx_blks_read, io.idx_blks_hit
     FROM (
-       SELECT c.oid, nsp.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts,
-              -- pg_stat_all_tables includes partitioned parents starting in PG14.
-              CASE WHEN c.relkind <> 'p' THEN c.oid END AS stats_oid
-       FROM pg_class c JOIN pg_namespace nsp ON c.relnamespace = nsp.oid
-       WHERE nsp.nspname !~ '^pg_' AND nsp.nspname !~ '^_' AND nsp.nspname !~ '^timescaledb' AND nsp.nspname !~ '^citus' AND nsp.nspname !~ '^columnar'
-           AND nsp.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
-           AND c.relkind = ANY (ARRAY['r','m','t','p'])
-       ORDER BY c.relpages DESC LIMIT 256
+        SELECT c.oid, n.nspname, c.relname, c.relkind, c.relpages, c.reltuples, c.relfrozenxid, c.relnatts
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname !~ '^pg_' AND n.nspname !~ '^_' AND n.nspname !~ '^timescaledb' AND n.nspname !~ '^citus' AND n.nspname !~ '^columnar'
+          AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor') AND c.relkind IN ('r','m','t','p')
+        ORDER BY c.relpages DESC, c.oid LIMIT 256
     ) t
     LEFT JOIN LATERAL (
-       SELECT sum(pg_stat_get_numscans(i.indexrelid))::bigint AS idx_scan,
-              sum(pg_stat_get_tuples_fetched(i.indexrelid))::bigint AS idx_tup_fetch_sum,
-              sum(pg_stat_get_blocks_fetched(i.indexrelid) - pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_read,
-              sum(pg_stat_get_blocks_hit(i.indexrelid))::bigint AS idx_blks_hit
-       FROM pg_index i WHERE i.indrelid = t.stats_oid
-    ) idx ON true
-    ORDER BY t.relpages DESC;
+        SELECT seq_scan, seq_tup_read, idx_scan, idx_tup_fetch, n_tup_ins, n_tup_upd, n_tup_del,
+               n_tup_hot_upd, n_live_tup, n_dead_tup,
+               n_mod_since_analyze,
+               vacuum_count, autovacuum_count, analyze_count, autoanalyze_count
+        FROM pg_catalog.pg_stat_user_tables WHERE relid = t.oid LIMIT 1
+    ) s ON true
+    LEFT JOIN LATERAL (
+        SELECT heap_blks_read, heap_blks_hit, idx_blks_read, idx_blks_hit
+        FROM pg_catalog.pg_statio_user_tables WHERE relid = t.oid LIMIT 1
+    ) io ON true
+    ORDER BY t.relpages DESC, t.oid;
 
   ttl: 10
   timeout: 2

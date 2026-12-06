@@ -121,7 +121,7 @@ func (e *Exporter) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 
 	e.scrapeBegin = time.Now()
 	s := e.server
-	if reachable := s.collect(ctx, ch); reachable && ctx.Err() == nil {
+	if precheckErr := s.collect(ctx, ch); ctx.Err() == nil && !instanceUnavailable(precheckErr) {
 		e.collectPeripheralServers(ctx, ch)
 	}
 	e.scrapeDone = time.Now()
@@ -148,7 +148,7 @@ func (e *Exporter) collectPeripheralServers(ctx context.Context, ch chan<- prome
 	}
 	if len(servers) == 1 {
 		if servers[0] != nil {
-			servers[0].collect(ctx, ch)
+			_ = servers[0].collect(ctx, ch)
 		}
 		return
 	}
@@ -175,7 +175,7 @@ func (e *Exporter) collectPeripheralServers(ctx context.Context, ch chan<- prome
 				if ctx.Err() != nil {
 					return
 				}
-				srv.collect(ctx, ch)
+				_ = srv.collect(ctx, ch)
 			}
 		}()
 	}

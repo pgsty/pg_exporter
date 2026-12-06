@@ -4,16 +4,13 @@
 pg_seq:
   desc: PostgreSQL sequence metrics
   query: |-
-    SELECT CURRENT_CATALOG AS datname, n.nspname || '.' || c.relname AS seqname,
-        CASE WHEN has_sequence_privilege(c.oid, 'SELECT,USAGE')
-             THEN pg_sequence_last_value(c.oid::regclass) END AS last_value,
-        pg_stat_get_blocks_fetched(c.oid) - pg_stat_get_blocks_hit(c.oid) AS blks_read,
-        pg_stat_get_blocks_hit(c.oid) AS blks_hit
-    FROM pg_sequence s
-      JOIN pg_class c ON c.oid = s.seqrelid
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE NOT pg_is_other_temp_schema(n.oid) AND c.relkind = 'S'
-    LIMIT 128;
+    SELECT CURRENT_CATALOG AS datname, s.schemaname || '.' || s.relname AS seqname,
+           CASE WHEN pg_catalog.has_sequence_privilege(s.relid, 'SELECT,USAGE')
+                THEN pg_catalog.pg_sequence_last_value(s.relid::regclass) END AS last_value,
+           s.blks_read, s.blks_hit
+    FROM pg_catalog.pg_statio_all_sequences s
+    WHERE NOT pg_catalog.pg_is_other_temp_schema(pg_catalog.to_regnamespace(pg_catalog.quote_ident(s.schemaname)))
+    ORDER BY s.relid LIMIT 128;
   ttl: 10
   min_version: 100000
   metrics:

@@ -6,13 +6,13 @@ lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
-summary: "v1.7.0：PostgreSQL 预检合为 1 RTT、连接池 10–12 分钟错峰回收、主库不可达短路子库，以及自动发现子库 4 并发受控采集。"
+summary: "v1.7.0 候选版采用单往返预检、连接错峰回收和最多四库并发采集。主连接库遇到目录权限错误时，已发现的子库仍然采集。"
 ---
 
 > **状态：** 已实现，待发布（计划随 v1.7.0 发布）。<br>
 > **决策／最后核验：** 2026-12-06。<br>
-> **范围：** 本地 `main`（v1.7.0 待发布），Go 1.27.4、`github.com/lib/pq` v1.12.3，涵盖 PostgreSQL 预检查询、连接池生命周期、主库不可达时的自动发现子库短路规则，以及自动发现子库的受控并发调度。<br>
-> **交付：** 源码、race 单测、`make check`、本机一次性 PostgreSQL 18.7 多库实测及 `make docs-check` 均在本地完成；尚未推送、打标签、打包、部署或做生产负载验证。
+> **范围：** `main`（v1.7.0 待发布），Go 1.27.4、`github.com/lib/pq` v1.12.3。涵盖 PostgreSQL 预检、连接寿命、已发现子库的采集调度，以及内置表、索引和序列采集器的采样与权限。<br>
+> **交付：** 已在 `main` 实现，通过 Go 竞态测试、真实多库抓取、文档检查，以及本地快照归档、RPM 和 DEB 验证。v1.7.0 正式标签和发布包、部署及生产验证待完成。
 
 ## 背景 {#context}
 
@@ -46,12 +46,11 @@ summary: "v1.7.0：PostgreSQL 预检合为 1 RTT、连接池 10–12 分钟错�
 - 300 秒 TTL 的 `pg_table_size` 得以命中热后端，同时 10–12 分钟回收仍可限制 PostgreSQL 后端 `CacheMemoryContext` 增长并及时适配 DNS/VIP 切流。
 - 在一次性 PostgreSQL 18.7（2,000 张表、4,000 个索引）上实测，热后端使 `pg_table_size` 的 shared buffer 命中从冷连接的 **127,808（168.7 ms）** 降至 **279（109.4 ms）**。
 
-### 3. 主库预检不可达时短路跳过自动发现子库
+### 3. 将故障限制在受影响的数据库
 
-`Server.collect` 返回本轮是否通过预检（`answered`）。`Exporter.collect` 仅在主库通过预检且请求未取消时执行自动发现子库采集。
+导出器保留主连接库上次成功预检时发现的数据库列表。如果主连接库失去对 `pg_extension` 等目录的读取权限（`42501`），本轮报告 `pg_up 0`，已发现的子库仍各自预检并采集。单库登录失败、元数据查询超时和主库 fatal 采集器失败也适用这一规则。新建的数据库在主库下次预检成功时加入列表。启动后首次发现成功前，子库列表为空。
 
-- **主库不可达（`beforeScrape` 失败）：** 立即跳过本轮所有子库，避免宕机时出现 `N × connect_timeout` 级联等待，确保 `/metrics` 迅速返回 `pg_up 0`。
-- **主库可达但 fatal 采集器报错：** `answered` 为 `true`，主库照常报告 `pg_up 0`，自动发现子库继续采集。
+如果主库预检在拨号阶段就无法连接公共端点，或 PostgreSQL 报告当前无法接受连接（`57P03`），本轮跳过其余数据库。对于多主机 DSN，驱动报告的每个主机错误都要满足此条件。请求取消时照常停止排队工作。判断直接使用预检错误，采集路径无需额外探测。
 
 ### 4. 自动发现子库 4 并发受控采集
 
@@ -59,8 +58,20 @@ summary: "v1.7.0：PostgreSQL 预检合为 1 RTT、连接池 10–12 分钟错�
 
 - 0 或 1 个子库时不启动额外 goroutine。
 - 2 个及以上子库时最多 4 个库并行；每个子库拥有独立的 `MaxConn = 1` 连接池与 `Server.lock`，绝不占用主目标的 3 槽连接池，也不影响每秒独立健康探针。
-- 单库内部（主库及每个子库）的所有采集器继续严格按 `(Priority, Branch)` 顺序串行执行。
+- 单库内部先执行 fatal 采集器，各组内均按 `(Priority, Branch)` 顺序串行执行。
 - 请求取消或预算到期后，worker 不再领取队列中的后续子库；已启动的最多 4 个子库沿用既有[采集生命周期](/zh/design/scrape-lifetime/)规则：已开始的正数 `timeout` 采集器在其自身期限内完成并缓存，负数 `timeout` 采集器随请求取消。
+
+### 5. 目录权限与稳定采样
+
+主配置通过 PostgreSQL 统计视图采集表、索引和序列指标。此前直接查询 `pg_index` 或 `pg_sequence`，会让收紧目录授权的安装丢失原本可读的指标。表采集器先按页数取前 256 张表，再按 OID 读取各表统计。索引按已读取的索引条目数取前 512 个。两者在排名相同时均按 OID 升序选取，因此升级时恰好卡在截点的并列对象可能更换。序列按 OID 升序取前 128 个。监控角色有序列的 `USAGE` 或 `SELECT` 权限时可以读取其值。两项权限都缺少时，序列值为 `NaN`，I/O 计数仍然上报。
+
+在含 2,000 张表、4,000 个索引、300 个序列的 PostgreSQL 18.7 测试库中，热连接上测得的 SQL 执行时间中位数如下，单位为毫秒。
+
+| 采集器 | 优化前 | 直接读目录（`921755f`） | 使用统计视图 |
+|---|---:|---:|---:|
+| `pg_table` | 12.52 | 1.45 | 2.37 |
+| `pg_index` | 13.68 | 3.23 | 5.45 |
+| `pg_seq` | 0.28 | 0.15 | 0.13 |
 
 ## 备选方案与非目标 {#alternatives-and-non-goals}
 
@@ -78,9 +89,11 @@ summary: "v1.7.0：PostgreSQL 预检合为 1 RTT、连接池 10–12 分钟错�
   - 主库 1-SQL 预检、版本/资格变化重规划及失败状态保留（`TestPrecheckReplansOnEligibilityChanges`）；
   - 子库免查 `pg_database` 与显式 `onDatabaseChange` 回退（`TestForkedPrecheckSkipsDatabaseList`）；
   - `[10m, 12m)` 确定性错峰连接寿命（`TestServerConnLifetimeStaggered`）；
-  - 主库预检失败短路 vs 主库可达但 fatal 报错时子库继续采集（`TestPrimaryUnreachableSkipsPeripheralDatabases`）；
+  - 目录权限错误、超时、拨号失败、多主机错误、fatal 采集器失败及恢复时的子库样本和主库错误计数（`TestPrimaryFailureScope`）；
   - 4 并发上限、请求取消阻断排队子库，以及 4 槽全满时并发 `RemoveServer` 不泄漏连接池（`TestPeripheralServersBoundedConcurrencyAndCancellation`、`TestExporterCollectMetricsAndLifecycle`）。
 - 本机一次性 PostgreSQL 18.7 实测验证多库自动发现、受控并发抓取、停启库短路与恢复，以及完整默认配置采集。
+- Docker CI 使用随镜像分发的配置，在撤销目录权限后核对入选的 256 张表、512 个索引及 128 个序列，并检查受限序列的值。主库报告 `pg_up 0` 时，同一轮 `/metrics` 必须返回子库刚刚更新的序列值。
+- 以监控角色执行优化前后的 SQL，在未达到采样上限的测试库中逐列比对，三类采集器适用于各版本的已发布指标值全部一致。覆盖 PostgreSQL 9.1–9.6 的 legacy 配置、10–19 每个大版本的主配置，以及 PostgreSQL 18.7 物理备库。
 
 ## 相关设计记录 {#related}
 

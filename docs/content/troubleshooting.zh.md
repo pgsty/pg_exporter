@@ -161,7 +161,7 @@ pg_exporter_query_scrape_error_count > 0
 5. 通过 `include-database` / `exclude-database` 缩小自动发现范围。
 6. 控制拥有数千张表/索引数据库上的逐对象指标基数。
 
-查询与自动发现库按顺序抓取，需要为总耗时留出预算。完整抓取应短于 Prometheus 的 `scrape_timeout` 与 `scrape_interval`；HTTP 服务另有 30 秒写超时。
+v1.6.x 按顺序抓取各个库。v1.7.0（待发布）先采集主连接库，随后最多同时采集 4 个已发现的数据库，每个库内的查询仍然串行。为这两段耗时预留预算，完整抓取应短于 Prometheus 的 `scrape_timeout` 与 `scrape_interval`。HTTP 服务另有 30 秒写超时。
 
 ## 重载失败 {#reload-fails}
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"net"
 	"regexp"
 	"slices"
 	"strconv"
@@ -256,6 +257,29 @@ func (s *Server) probeHealthContext(parent context.Context) (up, recovery, start
 func isPostgresStartupError(err error) bool {
 	var pgErr *pq.Error
 	return errors.As(err, &pgErr) && string(pgErr.Code) == pgSQLStateCannotConnectNow
+}
+
+// A failed dial or a server refusing connections affects databases sharing
+// the endpoint. lib/pq joins failures for multi-host DSNs: a single host
+// that answered with a database-specific error can still serve other DBs.
+func instanceUnavailable(err error) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		switch cause := err.(type) { //nolint:errorlint // Inspect each node. errors.As can match just one host in a joined error.
+		case *net.OpError:
+			return cause.Op == "dial"
+		case *pq.Error:
+			return cause.Code == pgSQLStateCannotConnectNow
+		case interface{ Unwrap() []error }:
+			causes := cause.Unwrap()
+			for _, hostErr := range causes {
+				if !instanceUnavailable(hostErr) {
+					return false
+				}
+			}
+			return len(causes) > 0
+		}
+	}
+	return false
 }
 
 func (s *Server) poolCapacity() int {
@@ -717,9 +741,9 @@ func (s *Server) Collect(ch chan<- prometheus.Metric) {
 	_ = s.collect(context.Background(), ch)
 }
 
-// collect runs one scrape pass under s.lock and reports whether the target
-// completed its precheck (answered).
-func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) (answered bool) {
+// collect reports the precheck error separately from collector errors so the
+// exporter can decide whether to scrape the other databases.
+func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) (precheckErr error) {
 	var (
 		changes map[string]bool
 		cb      func(map[string]bool)
@@ -730,9 +754,12 @@ func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) (answ
 		s.scrapeBegin = time.Now()
 		wasUP := s.UP
 
+		var answered bool
 		answered, s.err = s.runScrape(ctx, ch)
 		if answered {
 			wasUP = true
+		} else {
+			precheckErr = s.err
 		}
 
 		s.scrapeDone = time.Now()
@@ -758,7 +785,7 @@ func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) (answ
 	if len(changes) > 0 && cb != nil {
 		cb(changes)
 	}
-	return answered
+	return precheckErr
 }
 
 func (s *Server) runScrape(ctx context.Context, ch chan<- prometheus.Metric) (answered bool, err error) {

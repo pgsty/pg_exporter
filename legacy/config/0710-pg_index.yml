@@ -17,7 +17,7 @@ pg_index:
       JOIN pg_class c ON c.oid = psui.indexrelid
     WHERE psui.schemaname !~ '^pg_' AND psui.schemaname !~ '^_' AND psui.schemaname !~ '^timescaledb' AND psui.schemaname !~ '^citus' AND psui.schemaname !~ '^columnar'
       AND psui.schemaname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
-    ORDER BY psui.idx_tup_read DESC LIMIT 512;
+    ORDER BY psui.idx_tup_read DESC, psui.indexrelid LIMIT 512;
 
   ttl: 10
   timeout: 1

@@ -161,7 +161,7 @@ Typical remedies:
 5. Reduce database auto-discovery scope with `include-database` / `exclude-database`.
 6. Control per-object metric cardinality on databases with thousands of tables or indexes.
 
-Queries and discovered databases are scraped sequentially, so budget for their combined duration. Keep the full scrape below Prometheus `scrape_timeout` and `scrape_interval`. The HTTP server also has a 30-second write timeout.
+In v1.6.x, queries and discovered databases are scraped sequentially. In v1.7.0 (unreleased), allow time for the main database followed by up to four discovered databases at a time. Queries within each database remain serial. Keep the full scrape below Prometheus `scrape_timeout` and `scrape_interval`. The HTTP server also has a 30-second write timeout.
 
 ## Reload Fails {#reload-fails}
 
