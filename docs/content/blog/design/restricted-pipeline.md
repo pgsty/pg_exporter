@@ -11,6 +11,8 @@ tags: [PostgreSQL, PgBouncer]
 
 ## One failed query and one lost connection have different scopes
 
+The subsequent Go lib/pq study tests the same collector boundaries with the retained driver, including separate simple Query messages and a fixed precheck. [Batching collectors with Go lib/pq](/design/libpq-batching/)
+
 For known single-statement queries, queue the following **for each collector**, then flush the bounded window once. Sync is a wire message. It does not require a client round trip before queuing the next message.
 
 | Queued extended queries | Response required |
