@@ -232,18 +232,22 @@ func TestPostgresPoolApplicationName(t *testing.T) {
 
 func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 	username, namespaces, extensions := "monitor", "{public}", "{plpgsql}"
+	version := int64(180006)
+	calls := 0
+	failErr := error(nil)
 	db := openStubDB(t, stubDBOpts{
 		query: func(_ context.Context, query string) (driver.Rows, error) {
-			if strings.HasPrefix(query, "SHOW server_version_num") {
-				return &stubRows{columns: []string{"version"}, values: [][]driver.Value{{int64(180006)}}}, nil
+			calls++
+			if failErr != nil {
+				return nil, failErr
 			}
-			if strings.HasPrefix(query, "SELECT current_catalog") {
-				return &stubRows{
-					columns: []string{"database", "username", "recovery", "databases", "namespaces", "extensions"},
-					values:  [][]driver.Value{{"postgres", username, false, "{postgres}", namespaces, extensions}},
-				}, nil
+			if query != postgresMetadataSQL {
+				return nil, fmt.Errorf("unexpected query: %s", query)
 			}
-			return nil, fmt.Errorf("unexpected query: %s", query)
+			return &stubRows{
+				columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
+				values:  [][]driver.Value{{version, "postgres", username, false, "{postgres}", namespaces, extensions}},
+			}, nil
 		},
 	})
 	s := NewServer("postgres://monitor@localhost/postgres", WithQueries(map[string]*Query{
@@ -267,8 +271,12 @@ func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 	} {
 		t.Run(step.name, func(t *testing.T) {
 			username, namespaces, extensions = step.user, step.ns, step.ext
+			before := calls
 			if err := s.Check(); err != nil {
 				t.Fatal(err)
+			}
+			if calls-before != 1 {
+				t.Errorf("precheck ran %d queries, want 1", calls-before)
 			}
 			if s.Planned == step.changed {
 				t.Errorf("planned=%v after metadata change=%v", s.Planned, step.changed)
@@ -285,6 +293,106 @@ func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 				t.Errorf("selected collectors %v; want %v", got, step.want)
 			}
 		})
+	}
+
+	version++
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.UP || s.Version != int(version) || s.Planned {
+		t.Fatalf("changed version: up=%v version=%d planned=%v", s.UP, s.Version, s.Planned)
+	}
+	s.Plan()
+
+	// Metadata failure marks server down and preserves last known version and plan.
+	failErr = errors.New("permission denied for table pg_extension")
+	if err := s.Check(); err == nil {
+		t.Fatal("expected metadata error")
+	}
+	if s.UP || s.Version != int(version) || !s.Planned {
+		t.Fatalf("failed precheck state: up=%v version=%d planned=%v", s.UP, s.Version, s.Planned)
+	}
+}
+
+func TestForkedPrecheckSkipsDatabaseList(t *testing.T) {
+	var seenQueries []string
+	version := int64(180007)
+	extensions := "{plpgsql}"
+	db := openStubDB(t, stubDBOpts{
+		query: func(_ context.Context, query string) (driver.Rows, error) {
+			seenQueries = append(seenQueries, query)
+			switch query {
+			case postgresForkedMetadataSQL:
+				return &stubRows{
+					columns: []string{"version", "database", "username", "recovery", "namespaces", "extensions"},
+					values:  [][]driver.Value{{version, "appdb", "monitor", false, "{public,app}", extensions}},
+				}, nil
+			case postgresMetadataSQL:
+				return &stubRows{
+					columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
+					values:  [][]driver.Value{{version, "appdb", "monitor", false, "{postgres,appdb}", "{public,app}", extensions}},
+				}, nil
+			default:
+				return nil, fmt.Errorf("unexpected query: %s", query)
+			}
+		},
+	})
+
+	s := NewServer("postgres://monitor@localhost/appdb", withForked(true))
+	s.db = db
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if len(seenQueries) != 1 || seenQueries[0] != postgresForkedMetadataSQL {
+		t.Fatalf("forked precheck queries = %v, want single postgresForkedMetadataSQL", seenQueries)
+	}
+	if !s.UP || s.Version != 180007 || s.Database != "appdb" || !s.Namespaces["app"] || !s.Extensions["plpgsql"] {
+		t.Fatalf("unexpected forked precheck state: up=%v ver=%d db=%q ns=%v ext=%v", s.UP, s.Version, s.Database, s.Namespaces, s.Extensions)
+	}
+	if !reflect.DeepEqual(s.Databases, map[string]bool{"appdb": true}) {
+		t.Fatalf("forked Databases = %v, want self only", s.Databases)
+	}
+	s.Plan()
+
+	extensions = "{plpgsql,hstore}"
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if s.Planned || !s.Extensions["hstore"] {
+		t.Fatalf("forked extension change did not invalidate plan: planned=%v ext=%v", s.Planned, s.Extensions)
+	}
+
+	// If a caller explicitly hooks onDatabaseChange, fall back to the full query.
+	var discovered map[string]bool
+	s.onDatabaseChange = func(c map[string]bool) { discovered = c }
+	seenQueries = nil
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if len(seenQueries) != 1 || seenQueries[0] != postgresMetadataSQL {
+		t.Fatalf("forked server with onDatabaseChange ran %v, want postgresMetadataSQL", seenQueries)
+	}
+	if !discovered["postgres"] {
+		t.Fatalf("expected discovery callback to report postgres, got %v", discovered)
+	}
+}
+
+func TestServerConnLifetimeStaggered(t *testing.T) {
+	seen := make(map[time.Duration]bool)
+	for i := range 16 {
+		dsn := fmt.Sprintf("postgresql://monitor@127.0.0.1:5432/app_%02d?sslmode=disable", i)
+		s := NewServer(dsn)
+		d := s.connLifetime()
+		if d < connMaxLifeTime || d >= connMaxLifeTime+connMaxLifeTimeJitter {
+			t.Fatalf("dsn %s lifetime %v outside [%v, %v)", dsn, d, connMaxLifeTime, connMaxLifeTime+connMaxLifeTimeJitter)
+		}
+		if again := NewServer(dsn).connLifetime(); again != d {
+			t.Fatalf("connLifetime not deterministic for %s: %v vs %v", dsn, d, again)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 8 {
+		t.Fatalf("expected staggered lifetimes across 16 DSNs, got only %d distinct values", len(seen))
 	}
 }
 

@@ -3,6 +3,7 @@ package exporter
 import (
 	"bytes"
 	"context"
+	"database/sql/driver"
 	"errors"
 	"fmt"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -595,23 +597,32 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 		}
 		primary.Planned = true
 
-		aaaEntered, aaaRelease := make(chan struct{}), make(chan struct{})
-		aaa := NewServer("postgresql://u:p@127.0.0.1:1/aaa?sslmode=disable", withForked(true))
-		aaa.beforeScrape = func(_ context.Context, srv *Server) error {
-			srv.UP = true
-			close(aaaEntered)
-			<-aaaRelease
-			return nil
+		// Occupy every peripheral worker slot so zzz remains queued until after
+		// RemoveServer has closed it, then verify zzz does not reopen a pool.
+		entered := make(chan struct{}, peripheralScrapeConcurrency)
+		release := make(chan struct{})
+		servers := make(map[string]*Server, peripheralScrapeConcurrency+1)
+		for i := range peripheralScrapeConcurrency {
+			name := fmt.Sprintf("aaa%d", i)
+			srv := NewServer(fmt.Sprintf("postgresql://u:p@127.0.0.1:1/%s?sslmode=disable", name), withForked(true))
+			srv.beforeScrape = func(_ context.Context, s *Server) error {
+				s.UP = true
+				entered <- struct{}{}
+				<-release
+				return nil
+			}
+			srv.Planned = true
+			servers[name] = srv
 		}
-		aaa.Planned = true
 
 		// Uses real postgresPrecheck so collecting after async Close exercises initDB().
 		zzz := NewServer("postgresql://u:p@127.0.0.1:1/zzz?sslmode=disable", WithServerConnectTimeout(10), withForked(true))
+		servers["zzz"] = zzz
 
 		e := &Exporter{
 			dsn:          "postgresql://u:p@127.0.0.1:1/postgres?sslmode=disable",
 			server:       primary,
-			servers:      map[string]*Server{"aaa": aaa, "zzz": zzz},
+			servers:      servers,
 			disableIntro: true,
 		}
 
@@ -621,7 +632,9 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 			e.Collect(make(chan prometheus.Metric, 64))
 		}()
 
-		awaitTest(t, aaaEntered)
+		for range peripheralScrapeConcurrency {
+			awaitTest(t, entered)
+		}
 		e.RemoveServer("zzz")
 		// Wait deterministically until closeServerAsync has run zzz.Close().
 		deadline := time.Now().Add(2 * time.Second)
@@ -633,19 +646,22 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 				break
 			}
 			if time.Now().After(deadline) {
-				close(aaaRelease)
+				close(release)
 				t.Fatal("closeServerAsync did not mark zzz closed")
 			}
 			runtime.Gosched()
 		}
 
-		close(aaaRelease)
+		close(release)
 		awaitTest(t, collectDone)
 		e.Close()
 
 		if db := zzz.currentDB(); db != nil {
 			_ = db.Close()
 			t.Fatal("removed child server reopened and leaked sql.DB after Close")
+		}
+		if err := zzz.Error(); err == nil || !strings.Contains(err.Error(), "closed") {
+			t.Fatalf("expected closed error on removed child, got %v", err)
 		}
 	})
 
@@ -675,6 +691,202 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("e.sLock remained locked after serverFactory panic")
+		}
+	})
+}
+
+func TestPrimaryUnreachableSkipsPeripheralDatabases(t *testing.T) {
+	t.Run("precheck failure short-circuits peripheral databases", func(t *testing.T) {
+		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
+		primary.beforeScrape = func(context.Context, *Server) error {
+			return errors.New("connection refused")
+		}
+
+		var childCalls atomic.Int32
+		servers := make(map[string]*Server, 3)
+		for i := range 3 {
+			name := fmt.Sprintf("app%d", i)
+			child := NewServer(fmt.Sprintf("postgresql://u:p@localhost:5432/%s?sslmode=disable", name), withForked(true))
+			child.beforeScrape = func(context.Context, *Server) error {
+				childCalls.Add(1)
+				return nil
+			}
+			child.Planned = true
+			servers[name] = child
+		}
+
+		e := &Exporter{server: primary, servers: servers}
+		e.setupInternalMetrics()
+		e.Collect(make(chan prometheus.Metric, 64))
+
+		if childCalls.Load() != 0 {
+			t.Fatalf("peripheral databases ran %d times when primary precheck failed, want 0", childCalls.Load())
+		}
+		if got := readGauge(t, e.metrics.up); got != 0 {
+			t.Fatalf("pg_up = %v, want 0", got)
+		}
+		if got := readCounter(t, e.metrics.scrapeErrorCount); got != 1 {
+			t.Fatalf("scrape_error_count = %v, want 1", got)
+		}
+	})
+
+	t.Run("fatal query failure on reachable primary still collects peripheral databases", func(t *testing.T) {
+		db := openStubDB(t, stubDBOpts{
+			query: func(context.Context, string) (driver.Rows, error) {
+				return nil, errors.New("fatal SQL error")
+			},
+		})
+		fatalQ := makeGaugeQuery("fatal_q", 1)
+		fatalQ.Fatal = true
+		fatalQ.SQL = "SELECT 1/0 AS value"
+
+		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable", WithQueries(map[string]*Query{"fatal_q": fatalQ}))
+		primary.db = db
+		primary.beforeScrape = func(_ context.Context, s *Server) error {
+			s.UP, s.Version = true, 180000
+			return nil
+		}
+		primary.Plan()
+
+		var childCalls atomic.Int32
+		child := NewServer("postgresql://u:p@localhost:5432/app?sslmode=disable", withForked(true))
+		child.beforeScrape = func(_ context.Context, s *Server) error {
+			childCalls.Add(1)
+			s.UP, s.Version = true, 180000
+			return nil
+		}
+		child.Planned = true
+
+		e := &Exporter{server: primary, servers: map[string]*Server{"app": child}}
+		e.setupInternalMetrics()
+		e.Collect(make(chan prometheus.Metric, 64))
+
+		if childCalls.Load() != 1 {
+			t.Fatalf("peripheral database calls = %d, want 1 when primary is reachable", childCalls.Load())
+		}
+		if got := readGauge(t, e.metrics.up); got != 0 {
+			t.Fatalf("pg_up = %v, want 0 after primary fatal error", got)
+		}
+	})
+}
+
+func TestPeripheralServersBoundedConcurrencyAndCancellation(t *testing.T) {
+	t.Run("caps concurrency at peripheralScrapeConcurrency and collects all databases", func(t *testing.T) {
+		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
+		primary.beforeScrape = func(_ context.Context, s *Server) error {
+			s.UP, s.Version = true, 180000
+			return nil
+		}
+		primary.Planned = true
+
+		const total = peripheralScrapeConcurrency + 3
+		var active, maxActive, completed atomic.Int32
+		firstWave := make(chan struct{}, peripheralScrapeConcurrency)
+		releaseFirstWave := make(chan struct{})
+		servers := make(map[string]*Server, total)
+		for i := range total {
+			name := fmt.Sprintf("db_%02d", i)
+			idx := i
+			srv := NewServer(fmt.Sprintf("postgresql://u:p@localhost:5432/%s?sslmode=disable", name), withForked(true))
+			srv.beforeScrape = func(_ context.Context, s *Server) error {
+				cur := active.Add(1)
+				defer active.Add(-1)
+				for {
+					prev := maxActive.Load()
+					if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+						break
+					}
+				}
+				if idx < peripheralScrapeConcurrency {
+					firstWave <- struct{}{}
+					<-releaseFirstWave
+				}
+				completed.Add(1)
+				s.UP, s.Version = true, 180000
+				return nil
+			}
+			srv.Planned = true
+			servers[name] = srv
+		}
+
+		e := &Exporter{server: primary, servers: servers, disableIntro: true}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.Collect(make(chan prometheus.Metric, 64))
+		}()
+
+		for range peripheralScrapeConcurrency {
+			awaitTest(t, firstWave)
+		}
+		if got := active.Load(); got != peripheralScrapeConcurrency {
+			close(releaseFirstWave)
+			t.Fatalf("active workers = %d, want %d", got, peripheralScrapeConcurrency)
+		}
+		close(releaseFirstWave)
+		awaitTest(t, done)
+
+		if got := completed.Load(); got != total {
+			t.Fatalf("completed peripheral scrapes = %d, want %d", got, total)
+		}
+		if got := maxActive.Load(); got != peripheralScrapeConcurrency {
+			t.Fatalf("max concurrent peripheral scrapes = %d, want %d", got, peripheralScrapeConcurrency)
+		}
+	})
+
+	t.Run("cancellation stops queued peripheral databases from starting", func(t *testing.T) {
+		primary := NewServer("postgresql://u:p@localhost:5432/postgres?sslmode=disable")
+		primary.beforeScrape = func(_ context.Context, s *Server) error {
+			s.UP, s.Version = true, 180000
+			return nil
+		}
+		primary.Planned = true
+
+		entered := make(chan struct{}, peripheralScrapeConcurrency)
+		release := make(chan struct{})
+		var queuedCalls atomic.Int32
+		servers := make(map[string]*Server, peripheralScrapeConcurrency+2)
+		for i := range peripheralScrapeConcurrency {
+			name := fmt.Sprintf("aaa%d", i)
+			srv := NewServer(fmt.Sprintf("postgresql://u:p@localhost:5432/%s?sslmode=disable", name), withForked(true))
+			srv.beforeScrape = func(_ context.Context, s *Server) error {
+				s.UP = true
+				entered <- struct{}{}
+				<-release
+				return nil
+			}
+			srv.Planned = true
+			servers[name] = srv
+		}
+		for i := range 2 {
+			name := fmt.Sprintf("zzz%d", i)
+			srv := NewServer(fmt.Sprintf("postgresql://u:p@localhost:5432/%s?sslmode=disable", name), withForked(true))
+			srv.beforeScrape = func(_ context.Context, s *Server) error {
+				queuedCalls.Add(1)
+				s.UP = true
+				return nil
+			}
+			srv.Planned = true
+			servers[name] = srv
+		}
+
+		e := &Exporter{server: primary, servers: servers, disableIntro: true}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			e.collect(ctx, make(chan prometheus.Metric, 64))
+		}()
+
+		for range peripheralScrapeConcurrency {
+			awaitTest(t, entered)
+		}
+		cancel()
+		close(release)
+		awaitTest(t, done)
+
+		if got := queuedCalls.Load(); got != 0 {
+			t.Fatalf("queued peripheral databases ran %d times after cancel, want 0", got)
 		}
 	})
 }

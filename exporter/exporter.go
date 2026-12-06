@@ -12,6 +12,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+const peripheralScrapeConcurrency = 4
+
 // collectionLock is a zero-value-ready mutex with cancelable acquisition for
 // HTTP callers. Collection, reload, and close serialize through the same lock.
 type collectionLock struct {
@@ -119,12 +121,8 @@ func (e *Exporter) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 
 	e.scrapeBegin = time.Now()
 	s := e.server
-	s.collect(ctx, ch)
-	for _, srv := range e.IterateServer() {
-		if ctx.Err() != nil {
-			break
-		}
-		srv.collect(ctx, ch)
+	if reachable := s.collect(ctx, ch); reachable && ctx.Err() == nil {
+		e.collectPeripheralServers(ctx, ch)
 	}
 	e.scrapeDone = time.Now()
 
@@ -138,6 +136,50 @@ func (e *Exporter) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 	// Only probes publish HTTP health after startup; scrapes update Prometheus metrics only.
 	e.metrics.recordScrape(e.scrapeBegin, e.scrapeDone, version, up, recovery, interrupted, s.Uptime())
 	e.metrics.collect(ch, e.allServers())
+}
+
+// collectPeripheralServers scrapes auto-discovered databases with bounded
+// concurrency. Each peripheral Server owns its own single-connection pool and
+// lock, so parallel passes never contend with the primary pool or health probe.
+func (e *Exporter) collectPeripheralServers(ctx context.Context, ch chan<- prometheus.Metric) {
+	servers := e.IterateServer()
+	if len(servers) == 0 || ctx.Err() != nil {
+		return
+	}
+	if len(servers) == 1 {
+		if servers[0] != nil {
+			servers[0].collect(ctx, ch)
+		}
+		return
+	}
+
+	workCh := make(chan *Server, len(servers))
+	for _, srv := range servers {
+		if srv != nil {
+			workCh <- srv
+		}
+	}
+	close(workCh)
+	n := len(workCh)
+	if n == 0 {
+		return
+	}
+
+	workers := min(n, peripheralScrapeConcurrency)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for srv := range workCh {
+				if ctx.Err() != nil {
+					return
+				}
+				srv.collect(ctx, ch)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func (e *Exporter) Explain() string {

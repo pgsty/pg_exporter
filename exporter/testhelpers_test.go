@@ -196,6 +196,20 @@ func readGauge(t *testing.T, gauge prometheus.Gauge) float64 {
 	return families[0].GetMetric()[0].GetGauge().GetValue()
 }
 
+func readCounter(t *testing.T, counter prometheus.Counter) float64 {
+	t.Helper()
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(counter)
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatalf("gather counter metric: %v", err)
+	}
+	if len(families) != 1 || len(families[0].GetMetric()) != 1 || families[0].GetMetric()[0].GetCounter() == nil {
+		t.Fatalf("gathered metric is not a single counter: %v", families)
+	}
+	return families[0].GetMetric()[0].GetCounter().GetValue()
+}
+
 func awaitTest(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
 	select {

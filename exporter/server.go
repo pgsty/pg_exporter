@@ -8,6 +8,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"regexp"
 	"slices"
@@ -21,7 +22,8 @@ import (
 )
 
 const (
-	connMaxLifeTime            = 1 * time.Minute
+	connMaxLifeTime            = 10 * time.Minute
+	connMaxLifeTimeJitter      = 2 * time.Minute
 	pgSQLStateCannotConnectNow = "57P03"
 )
 
@@ -266,6 +268,15 @@ func (s *Server) poolCapacity() int {
 	return 3
 }
 
+func (s *Server) connLifetime() time.Duration {
+	if connMaxLifeTimeJitter <= 0 {
+		return connMaxLifeTime
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(s.dsn))
+	return connMaxLifeTime + time.Duration(h.Sum64()%uint64(connMaxLifeTimeJitter))
+}
+
 // initDB initializes the sql.DB pool lazily under dbMu. sql.OpenDB does not dial immediately.
 func (s *Server) initDB() error {
 	s.dbMu.Lock()
@@ -300,7 +311,7 @@ func (s *Server) initDB() error {
 	db := sql.OpenDB(connector)
 	db.SetMaxIdleConns(maxConn)
 	db.SetMaxOpenConns(maxConn)
-	db.SetConnMaxLifetime(connMaxLifeTime)
+	db.SetConnMaxLifetime(s.connLifetime())
 	// Go callers can set Forked after NewServer and before the first check.
 	if s.MaxConn != maxConn {
 		s.MaxConn = maxConn
@@ -377,8 +388,12 @@ func ParseSemver(semverStr string) int {
 	return major*10000 + minor*100 + patch
 }
 
-const postgresMetadataSQL = `SELECT current_catalog, current_user, pg_catalog.pg_is_in_recovery(),
+const postgresMetadataSQL = `SELECT pg_catalog.current_setting('server_version_num')::int, current_catalog, current_user, pg_catalog.pg_is_in_recovery(),
 	(SELECT pg_catalog.array_agg(d.datname)::text[] AS databases FROM pg_catalog.pg_database d WHERE d.datallowconn AND NOT d.datistemplate),
+	(SELECT pg_catalog.array_agg(n.nspname)::text[] AS namespaces FROM pg_catalog.pg_namespace n),
+	(SELECT pg_catalog.array_agg(e.extname)::text[] AS extensions FROM pg_catalog.pg_extension e);`
+
+const postgresForkedMetadataSQL = `SELECT pg_catalog.current_setting('server_version_num')::int, current_catalog, current_user, pg_catalog.pg_is_in_recovery(),
 	(SELECT pg_catalog.array_agg(n.nspname)::text[] AS namespaces FROM pg_catalog.pg_namespace n),
 	(SELECT pg_catalog.array_agg(e.extname)::text[] AS extensions FROM pg_catalog.pg_extension e);`
 
@@ -392,34 +407,36 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 		s.UP = false
 		return errors.New("database connection is not initialized")
 	}
-	timeout := s.GetConnectTimeout()
 
 	var version int
-	versionCtx, cancelVersion := context.WithTimeout(parent, timeout)
-	defer cancelVersion()
-	if err := db.QueryRowContext(versionCtx, `SHOW server_version_num;`).Scan(&version); err != nil {
+	var recovery bool
+	var datname, username string
+	var databases, namespaces, extensions []string
+	discoverDatabases := !s.Forked || s.onDatabaseChange != nil
+
+	ctx, cancel := context.WithTimeout(parent, s.GetConnectTimeout())
+	defer cancel()
+	var err error
+	if discoverDatabases {
+		err = db.QueryRowContext(ctx, postgresMetadataSQL).Scan(
+			&version, &datname, &username, &recovery, pq.Array(&databases), pq.Array(&namespaces), pq.Array(&extensions),
+		)
+	} else {
+		err = db.QueryRowContext(ctx, postgresForkedMetadataSQL).Scan(
+			&version, &datname, &username, &recovery, pq.Array(&namespaces), pq.Array(&extensions),
+		)
+	}
+	if err != nil {
 		s.UP = false
-		return fmt.Errorf("fail fetching server version: %w", err)
+		return fmt.Errorf("fail fetching server metadata: %w", err)
 	}
 	s.UP = true
+
 	if s.Version != version {
 		logInfof("server [%s] version changed: from [%d] to [%d]", s.nameLocked(), s.Version, version)
 		s.Planned = false
 	}
 	s.Version = version
-
-	var recovery bool
-	var datname, username string
-	var databases, namespaces, extensions []string
-	metadataCtx, cancelMetadata := context.WithTimeout(parent, timeout)
-	defer cancelMetadata()
-	if err := db.QueryRowContext(metadataCtx, postgresMetadataSQL).Scan(
-		&datname, &username, &recovery, pq.Array(&databases), pq.Array(&namespaces), pq.Array(&extensions),
-	); err != nil {
-		s.UP = false
-		return fmt.Errorf("fail fetching server metadata: %w", err)
-	}
-
 	if s.Recovery != recovery {
 		logInfof("server [%s] recovery status changed: from [%v] to [%v]", s.nameLocked(), s.Recovery, recovery)
 		s.Planned = false
@@ -434,10 +451,6 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 		s.Planned = false
 	}
 	s.Database = datname
-	if s.Databases == nil {
-		s.Databases = make(map[string]bool, 1)
-	}
-	s.Databases[datname] = true
 
 	newNamespaces := sliceToSet(namespaces)
 	newExtensions := sliceToSet(extensions)
@@ -445,6 +458,16 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 		s.Planned = false
 	}
 	s.Namespaces, s.Extensions = newNamespaces, newExtensions
+
+	if !discoverDatabases {
+		s.Databases = map[string]bool{datname: true}
+		return nil
+	}
+
+	if s.Databases == nil {
+		s.Databases = make(map[string]bool, 1)
+	}
+	s.Databases[datname] = true
 
 	newDBList := sliceToSet(databases)
 	changes := make(map[string]bool)
@@ -691,10 +714,12 @@ func (s *Server) Describe(ch chan<- *prometheus.Desc) {
 
 // Collect implements prometheus.Collector.
 func (s *Server) Collect(ch chan<- prometheus.Metric) {
-	s.collect(context.Background(), ch)
+	_ = s.collect(context.Background(), ch)
 }
 
-func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
+// collect runs one scrape pass under s.lock and reports whether the target
+// completed its precheck (answered).
+func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) (answered bool) {
 	var (
 		changes map[string]bool
 		cb      func(map[string]bool)
@@ -705,7 +730,6 @@ func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 		s.scrapeBegin = time.Now()
 		wasUP := s.UP
 
-		var answered bool
 		answered, s.err = s.runScrape(ctx, ch)
 		if answered {
 			wasUP = true
@@ -734,6 +758,7 @@ func (s *Server) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 	if len(changes) > 0 && cb != nil {
 		cb(changes)
 	}
+	return answered
 }
 
 func (s *Server) runScrape(ctx context.Context, ch chan<- prometheus.Metric) (answered bool, err error) {
