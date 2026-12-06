@@ -255,8 +255,8 @@ pg_exporter --auto-discovery \
 The URL database is always monitored. Discovery considers other databases with `datallowconn` set and `datistemplate` clear in `pg_database`, then applies the include and exclude lists. An empty include list accepts all otherwise eligible databases. Exclusion wins if a name is in both lists. The monitoring role needs `CONNECT` on each selected database.
 
 - Cluster-level collectors (`tags: [cluster]`) run once on the main connection.
-- Database-level collectors also run on discovered databases. Bundled collectors use `datname` labels to identify results; custom SQL must supply its declared labels.
-- Each scrape checks for created or dropped databases.
+- Database-level collectors also run on discovered databases, up to four databases concurrently on separate single-connection pools. Bundled collectors use `datname` labels to identify results; custom SQL must supply its declared labels.
+- Each scrape checks for created or dropped databases. When the main precheck cannot reach the instance, discovered databases are skipped for that pass.
 - `--no-auto-discovery` restricts collection to the URL database.
 
 ## Monitoring PgBouncer {#monitoring-pgbouncer}

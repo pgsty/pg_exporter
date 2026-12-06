@@ -141,10 +141,10 @@ Run the collector SQL manually as the monitoring user in the same database. Pres
 
 For an HTTP 503 from `/metrics`, use `curl -i` to read the response body. Since v1.6.0, the handler returns one of two messages when the connection still permits a response.
 
-- `exporter busy; retry later` means both request slots are occupied. Collection is serial. A request waiting for collection or still writing its response also holds a slot. Check for overlapping scrapers or slow clients.
+- `exporter busy; retry later` means both request slots are occupied. Scrape passes are serialized. A request waiting for collection or still writing its response also holds a slot. Check for overlapping scrapers or slow clients.
 - `scrape canceled or timed out` means the client canceled the request or its budget expired. The default budget is 30 seconds. A shorter, positive, finite `X-Prometheus-Scrape-Timeout-Seconds` header takes precedence. A request canceled while waiting runs no SQL.
 
-Cancellation stops work before the next collector or database. A collector already running with a positive timeout shares one deadline across its predicates and main SQL and caches the result normally. With a negative timeout, its queries follow request cancellation. Driver and network delays can extend elapsed time. Use the DSN `connect_timeout` for connection handshakes.
+Cancellation stops starting additional queued collectors or databases. A collector already running with a positive timeout shares one deadline across its predicates and main SQL and caches the result normally. With a negative timeout, its queries follow request cancellation. Driver and network delays can extend elapsed time. Use the DSN `connect_timeout` for connection handshakes.
 
 An interrupted pass does not increment `pg_exporter_scrape_error_count` or `pg_exporter_server_scrape_error_count`; its summary log is INFO `interrupted`. Query errors and fatal-query ERROR logs remain observable. A real failure coinciding with request cancellation can therefore be omitted from these two pass counters. Without request cancellation, connection/precheck failures and fatal query failures, including their own timeouts, retain their error accounting. Non-fatal failures remain query-level errors.
 

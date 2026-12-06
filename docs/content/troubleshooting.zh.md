@@ -141,10 +141,10 @@ pg_exporter_query_scrape_error_count > 0
 
 `/metrics` 返回 HTTP 503 时，用 `curl -i` 查看响应正文。自 v1.6.0 起，只要连接仍能返回响应，就可以从以下两条消息判断原因。
 
-- `exporter busy; retry later` 表示两个请求名额都已占用。采集串行执行，正在等待采集或写回响应的请求也占用名额。检查是否有多个抓取方同时请求，或客户端读取缓慢。
+- `exporter busy; retry later` 表示两个请求名额都已占用。抓取轮次串行执行，正在等待采集或写回响应的请求也占用名额。检查是否有多个抓取方同时请求，或客户端读取缓慢。
 - `scrape canceled or timed out` 表示客户端取消了请求，或请求的时间预算已耗尽。默认预算为 30 秒。如果 `X-Prometheus-Scrape-Timeout-Seconds` 的值是更短的有限正数，就使用该值。等待期间取消的请求不执行 SQL。
 
-请求取消后，后续采集器与数据库停止采集。已经开始且 `timeout` 为正数的采集器会在同一期限内完成谓词与主 SQL，并照常缓存结果。`timeout` 为负数时，查询随请求取消。驱动与网络阻塞可能拉长实际耗时，连接握手的超时可用 DSN 的 `connect_timeout` 设置。
+请求取消后，不再启动排队的后续采集器或数据库。已经开始且 `timeout` 为正数的采集器会在同一期限内完成谓词与主 SQL，并照常缓存结果。`timeout` 为负数时，查询随请求取消。驱动与网络阻塞可能拉长实际耗时，连接握手的超时可用 DSN 的 `connect_timeout` 设置。
 
 中断轮次不增加 `pg_exporter_scrape_error_count` 和 `pg_exporter_server_scrape_error_count`，轮次汇总日志为 INFO `interrupted`；查询错误计数与 fatal 查询的 ERROR 日志仍然保留。因此，恰好与请求取消重叠的真实失败可能不计入这两个轮次计数。请求没有取消时，连接／预检失败和 fatal 查询失败（包括自身超时）仍按错误计数；非 fatal 失败仍体现在查询级计数中。
 

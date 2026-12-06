@@ -12,7 +12,7 @@ summary: "v1.6.0：允许两个抓取者有界等待，传递请求取消，并�
 > **状态：** 已随 v1.6.0 发布。<br>
 > **决策／最后核验：** 2026-11-09。<br>
 > **范围：** main 上的 v1.6.0，源码 `6bee809`，解决 [#116](https://github.com/pgsty/pg_exporter/issues/116)，未随 v1.5.0 发布。<br>
-> **交付：** v1.6.0 标签指向 `6bee809`；GitHub Release、带版本号的压缩包、RPM／DEB 和校验和已发布。源码 CI、制品验收与 amd64／arm64 容器 TLS 验证通过。软件发布不等于生产部署或生产负载验证。
+> **交付：** v1.6.0 标签指向 `6bee809`；GitHub Release、带版本号的压缩包、RPM／DEB 和校验和已发布。源码 CI、制品验收与 amd64／arm64 容器 TLS 验证通过。软件发布不等于生产部署或生产负载验证。v1.7.0 中新增的自动发现子库受控并发与主库不可达短路规则见[预检与多库调度](/zh/design/precheck-and-discovery-scheduling/)。
 
 ## 决策 {#decision}
 
