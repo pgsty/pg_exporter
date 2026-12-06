@@ -35,7 +35,7 @@ Both Linux package sources install `/usr/bin/pg_exporter` and run the service as
 
 | Installation | Service unit or executable | Configuration |
 |:---|:---|:---|
-| GitHub RPM / DEB (`1.6.1-1`) | RPM `/usr/lib/systemd/system/pg_exporter.service`<br>DEB `/lib/systemd/system/pg_exporter.service` | Both configuration files are `0700 prometheus:prometheus`. |
+| GitHub RPM / DEB (`1.7.0-1`) | RPM `/usr/lib/systemd/system/pg_exporter.service`<br>DEB `/lib/systemd/system/pg_exporter.service` | Both configuration files are `0700 prometheus:prometheus`. |
 | `pigsty-infra` RPM / DEB (`1.6.1-1PGSTY`) | `/usr/lib/systemd/system/pg_exporter.service` for both | Both files are `0640`. The YAML is owned by `root:prometheus`, the environment file by `root:root`. |
 | Release archive | `pg_exporter` at the archive root (`pg_exporter.exe` on Windows) | `pg_exporter.yml` and `LICENSE` at the root, with templates in `package/pg_exporter.default` and `package/pg_exporter.service`. |
 | Container image | `/bin/pg_exporter`, running as root by default | Mount custom collectors read-only at `/etc/pg_exporter.yml`. Pass service settings as container environment variables. |
@@ -104,7 +104,7 @@ Use the [Docker deployment example](/deploy/#docker-deployment) to mount the con
 
 ## Build from Source {#build-from-source}
 
-Check out the release tag and use the Go version declared by its `go.mod` (Go 1.27.4 or later for v1.6.1):
+Check out the release tag and use the Go version declared by its `go.mod` (Go 1.27.4 or later for v1.7.0):
 
 ```bash
 git clone --depth 1 --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git pg_exporter-src
@@ -119,13 +119,13 @@ This installs the binary at `/usr/local/bin/pg_exporter`. Use the [foreground ex
 
 ## Compatibility {#compatibility}
 
-The default configuration covers PostgreSQL 10 and later, including version-specific branches for PostgreSQL 19. For PostgreSQL 9.1–9.6, download the [legacy YAML from the v1.6.1 source tag](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml) alongside the binary:
+The default configuration covers PostgreSQL 10 and later, including version-specific branches for PostgreSQL 19. For PostgreSQL 9.1–9.6, download the [legacy YAML from the v1.7.0 source tag](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml) alongside the binary:
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.6.1/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
+curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.7.0/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
 
-The legacy bundles in source tags v1.2.0 through v1.6.0 contain a table-size query that can fail on PostgreSQL 9.1 with `could not open relation with OID 0` for tables without TOAST storage. This drops that collector’s `pg_table_size_*` samples. The v1.6.1 source tag includes the fix, and [`legacy/pg_exporter.yml` on `main`](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml) adds the v1.7.0 (unreleased) OID tie-breakers and PgBouncer 1.26+ statistics branch. Binary archives and RPM/DEB packages ship only the default PostgreSQL 10+ config.
+The legacy bundles in source tags v1.2.0 through v1.6.0 contain a table-size query that can fail on PostgreSQL 9.1 with `could not open relation with OID 0` for tables without TOAST storage. This drops that collector’s `pg_table_size_*` samples. The v1.6.1 source tag includes the fix, and `legacy/pg_exporter.yml` in v1.7.0 adds OID tie-breakers, catalog-privilege view rewrites, and the PgBouncer 1.26+ statistics branch. Binary archives and RPM/DEB packages ship only the default PostgreSQL 10+ config.
 
 The bundled PgBouncer collectors require 1.8 or later. See [Compatibility](/compatibility/) for version selection, architectures, and collector prerequisites.

@@ -67,7 +67,7 @@ CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 1
 GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 ```
 
-在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。PostgreSQL 主连接池最多使用 3 个连接，每个额外数据库最多 1 个；**v1.7.0（待发布）** 最多同时采集 4 个已发现数据库（单个 exporter 峰值最多同时占用 7 个会话，连接按 10–12 分钟错峰回收）。按使用该账号的所有 exporter 设置连接上限，并授予各监控库的 `CONNECT` 权限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
+在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。PostgreSQL 主连接池最多使用 3 个连接，每个额外数据库最多 1 个；自 v1.7.0 起，最多同时采集 4 个已发现数据库（单个 exporter 峰值最多同时占用 7 个会话，连接按 10–12 分钟错峰回收）。按使用该账号的所有 exporter 设置连接上限，并授予各监控库的 `CONNECT` 权限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
 
 ### 使用 .pgpass 管理密码 {#manage-passwords-with-pgpass}
 
@@ -97,7 +97,7 @@ export PG_EXPORTER_URL='postgres://monitor@db.example.com:5432/postgres?sslmode=
 
 ## Systemd 部署（RPM/DEB 包） {#systemd-deployment-rpmdeb-packages}
 
-软件包服务以 `prometheus` 用户运行 `/usr/bin/pg_exporter`，从 `/etc/pg_exporter.yml` 加载采集器。GitHub 发布的 v1.6.1 DEB 将服务单元安装到 `/lib/systemd/system/`，RPM 使用 `/usr/lib/systemd/system/`。`pigsty-infra` 仓库的 `1.6.1-1PGSTY` 两种包均使用 `/usr/lib/systemd/system/`。执行 `systemctl show -p FragmentPath pg_exporter` 可查看实际加载的单元，详见[软件包文件布局](/zh/install/#file-layout)。
+软件包服务以 `prometheus` 用户运行 `/usr/bin/pg_exporter`，从 `/etc/pg_exporter.yml` 加载采集器。GitHub 发布的 v1.7.0 DEB 将服务单元安装到 `/lib/systemd/system/`，RPM 使用 `/usr/lib/systemd/system/`。`pigsty-infra` 仓库的 `1.6.1-1PGSTY` 两种包均使用 `/usr/lib/systemd/system/`。执行 `systemctl show -p FragmentPath pg_exporter` 可查看实际加载的单元，详见[软件包文件布局](/zh/install/#file-layout)。
 
 编辑 `/etc/default/pg_exporter`，设置目标 URL 以及 `PG_EXPORTER_INCLUDE_DATABASE` 等环境变量。`--log.level`、`--web.config.file` 等命令行参数通过 `PG_EXPORTER_OPTS` 传给程序。升级软件包时，环境文件与采集器配置的本地修改会保留。
 
@@ -256,7 +256,7 @@ URL 指定的数据库始终会被监控。自动发现从 `pg_database` 中选�
 
 - 集群级采集器（`tags: [cluster]`）只在主连接上执行一次。
 - 数据库级采集器也在发现的数据库上执行。内置采集器用 `datname` 标签区分结果，自定义 SQL 需返回声明的标签列。
-- v1.7.0（待发布）最多同时采集 4 个已发现的数据库。主库每次预检成功都会更新数据库列表。如果主库缺少目录权限或元数据查询超时，导出器沿用上次成功发现的列表继续采集。如果建立网络连接失败或服务器以 `57P03` 拒绝连接，本轮跳过这些数据库。多主机配置要求驱动报告的所有错误都满足此条件。
+- 自 v1.7.0 起，最多同时采集 4 个已发现的数据库。主库每次预检成功都会更新数据库列表。如果主库缺少目录权限或元数据查询超时，导出器沿用上次成功发现的列表继续采集。如果建立网络连接失败或服务器以 `57P03` 拒绝连接，本轮跳过这些数据库。多主机配置要求驱动报告的所有错误都满足此条件。
 - `--no-auto-discovery` 将采集范围限定在 URL 指定的数据库。
 
 ## 监控 PgBouncer {#monitoring-pgbouncer}

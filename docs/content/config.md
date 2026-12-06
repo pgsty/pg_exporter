@@ -9,7 +9,7 @@ categories: [Reference]
 
 A YAML **collector** defines a SQL query, its metrics, and when to run it. This page describes the configuration used by stable **v{{< param version >}}**. For process flags and environment variables, see [Command Reference](/cmd/).
 
-Load one YAML file or a directory of YAML files. The default `pg_exporter.yml` combines 57 collector files and one schema reference from [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config).
+Load one YAML file or a directory of YAML files. The default `pg_exporter.yml` combines 57 collector files and one schema reference from [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config).
 
 ## Configuration Loading {#configuration-loading}
 
@@ -23,7 +23,7 @@ PG Exporter searches for configuration in the following order:
 
 Directory mode details:
 
-- Only `.yml` / `.yaml` entries in that directory are loaded; ordinary subdirectories are ignored. **In v1.7.0 (unreleased)**, `.yml` / `.yaml` symlinks pointing to collector directories are followed, and symlinks that cycle back to an ancestor directory being loaded are skipped with a warning
+- Only `.yml` / `.yaml` entries in that directory are loaded; ordinary subdirectories are ignored. Since v1.7.0, `.yml` / `.yaml` symlinks pointing to collector directories are followed, and symlinks that cycle back to an ancestor directory being loaded are skipped with a warning
 - Files are loaded in lexicographic order. A later file with the same top-level key replaces the whole collector branch
 - A directory with no YAML files loads zero collectors. If YAML files are present, at least one must supply valid collectors. Other invalid files are skipped with a warning. The same rules apply on reload
 - The selected file or directory is the complete configuration. It is not merged with another standard path. An explicit path that fails to load does not fall back to the defaults
@@ -132,7 +132,7 @@ Validation rules:
 - `HISTOGRAM` columns must define `bucket`: a finite, strictly increasing list of bucket upper bounds; the `+Inf` bucket is appended automatically
 - Metric names and label names are validated against Prometheus naming rules during load; invalid configs fail fast
 - At startup and reload, constant labels are checked against query labels. With built-in metrics enabled, `datname` and `query` are also reserved. If any configured collector uses `HISTOGRAM`, a constant label named `le` is rejected
-- SQL results must include every `LABEL` and `HISTOGRAM` column, even for zero-row results. Missing either rejects the whole collector result. A missing `GAUGE` or `COUNTER` column is logged and omitted (**in v1.7.0 (unreleased)**, columns are resolved once per query execution so a missing scalar column logs one warning per query rather than once per row)
+- SQL results must include every `LABEL` and `HISTOGRAM` column, even for zero-row results. Missing either rejects the whole collector result. A missing `GAUGE` or `COUNTER` column is logged and omitted (since v1.7.0, columns are resolved once per query execution so a missing scalar column logs one warning per query rather than once per row)
 - Queries with a returned `GAUGE` or `COUNTER` column must have unique label tuples. Repeated tuples reject the entire collector result; other collectors continue unless `fatal: true`. Histogram-only queries aggregate repeated tuples. Separate collectors must still avoid exporting the same metric and label set
 - `scale` and `default` must be finite numbers; NaN and infinity are rejected during loading
 - If you use one-line inline `metrics` definitions, keep `description` values double-quoted to avoid YAML ambiguity
@@ -150,7 +150,7 @@ pg_stat_database:  # Must be unique
 
 Branches for different server versions can share `name`. Their version ranges and tags must select at most one branch for the same metric series. The planner selects every eligible branch; it does not choose one winner for each name.
 
-`priority` sets execution order, with lower values first. Fatal collectors run before non-fatal collectors. In directory mode, omitted priorities become `100 +` the successfully loaded file’s position. In a single file, an omitted priority stays zero. Set distinct priorities when order matters; **in v1.7.0 (unreleased)**, equal-priority collectors are ordered deterministically by branch name across planning, execution, `--dry-run`, and `/explain`.
+`priority` sets execution order, with lower values first. Fatal collectors run before non-fatal collectors. In directory mode, omitted priorities become `100 +` the successfully loaded file’s position. In a single file, an omitted priority stays zero. Set distinct priorities when order matters; since v1.7.0, equal-priority collectors are ordered deterministically by branch name across planning, execution, `--dry-run`, and `/explain`.
 
 ### Query Definition {#query-definition}
 
@@ -220,7 +220,7 @@ Usage notes:
   reject the collector result
 - `scale` is applied to the observation before bucket assignment; as with scalar
   columns, timestamp and boolean values are exempt from `scale`
-- The [`pg_xact_age`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0450-pg_xact_age.yml)
+- The [`pg_xact_age`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0450-pg_xact_age.yml)
   collector in the default bundle serves as the reference implementation
 
 For the example above, the 95th percentile is:
@@ -270,7 +270,7 @@ Cache TTLs and timeouts reject NaN, infinity, and positive values that overflow 
 
 Since v1.6.0, at most two metrics requests are admitted across collection, waiting, and response writing. Scrape passes run one at a time. The second request waits within its remaining budget, and further requests receive HTTP 503. The budget is 30 seconds, shortened by a valid positive finite `X-Prometheus-Scrape-Timeout-Seconds` header. A canceled waiter executes no SQL.
 
-**In v1.7.0 (unreleased)**, each database still runs its collectors serially. After the main database finishes, up to four discovered databases use their own single-connection pools concurrently. A metadata timeout in the main database leaves time in the request budget available to previously discovered databases.
+Since v1.7.0, each database still runs its collectors serially. After the main database finishes, up to four discovered databases use their own single-connection pools concurrently. A metadata timeout in the main database leaves time in the request budget available to previously discovered databases.
 
 Cancellation stops starting additional queued collectors or databases. A started collector with a positive timeout finishes its predicate chain and main SQL within their shared deadline and caches the result normally. A negative timeout removes that deadline: the query then follows request cancellation. An interrupted collection returns 503 if the connection still permits a response. Driver/network delays mean these deadlines are not hard wall-clock limits; configure the DSN `connect_timeout` for connection handshakes.
 
@@ -479,7 +479,7 @@ pg_wal_stats:
     - sync_time: {usage: COUNTER, scale: 0.001}
 ```
 
-When overriding a bundled branch, copy its full definition and keep its `name: pg_wal` and SQL aliases so dashboards still receive `pg_wal_bytes` and the other standard names. PostgreSQL 18 moves WAL timing to `pg_stat_io`. See the [v1.6.1 WAL branches](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0400-pg_wal.yml) and the [metric migration table](/compatibility/#older-postgresql-metrics).
+When overriding a bundled branch, copy its full definition and keep its `name: pg_wal` and SQL aliases so dashboards still receive `pg_wal_bytes` and the other standard names. PostgreSQL 18 moves WAL timing to `pg_stat_io`. See the [v1.7.0 WAL branches](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0400-pg_wal.yml) and the [metric migration table](/compatibility/#older-postgresql-metrics).
 
 ### Extension-Dependent Collector {#extension-dependent-collector}
 

@@ -12,8 +12,8 @@ tags: [Design, PostgreSQL, PgBouncer]
 
 > **Status:** Accepted (retains existing `github.com/lib/pq` driver).<br>
 > **Decision / Last verification:** 2026-12-05 (re-verified on `main` on 2026-12-06).<br>
-> **Scope:** `main` (`cd85e6e` onward) with `github.com/lib/pq` v1.12.3 and Go 1.27.4, evaluated against `pgx` v5.13.0 across PostgreSQL 9.1–19 and PgBouncer 1.8–1.26.1.<br>
-> **Delivery:** Decision record merged on `main` (reproduction fixtures archived in `60253bf:research/pgx`). Retaining `lib/pq` preserves current runtime behavior; tagging, packaging, deployment, and production verification track the v1.7.0 release gate.
+> **Scope:** v1.7.0 (`364287d` on `main`, `cd85e6e` onward) with `github.com/lib/pq` v1.12.3 and Go 1.27.4, evaluated against `pgx` v5.13.0 across PostgreSQL 9.1–19 and PgBouncer 1.8–1.26.1.<br>
+> **Delivery:** Decision record merged on `main` (reproduction fixtures archived in `60253bf:research/pgx`) and shipped in `v1.7.0` (`364287d`) with published archives, RPM/DEB packages, checksums, and Docker images. Production deployment and production-load verification remain separate.
 
 ## Why the 2024 switch was reverted {#why-reverted}
 

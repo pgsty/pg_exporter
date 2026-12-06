@@ -13,7 +13,7 @@ hero:
   eyebrow: PostgreSQL + PgBouncer → Prometheus
   title: PG Exporter
   desc: 'Export PostgreSQL and PgBouncer metrics to Prometheus. Define collectors in YAML and SQL. PG Exporter selects queries for the target version, role, and installed extensions.'
-  note: v1.6.1 · 460 metric definitions · PostgreSQL and PgBouncer
+  note: v1.7.0 · 462 metric definitions · PostgreSQL and PgBouncer
   actions:
     - label: Download
       url: download/
@@ -26,7 +26,7 @@ hero:
   image:
     light: img/architecture-light.svg
     dark: img/architecture-dark.svg
-    alt: 'PG Exporter v1.6.1: each process collects one PostgreSQL instance or PgBouncer target and serves metrics to Prometheus or VictoriaMetrics'
+    alt: 'PG Exporter v1.7.0: each process collects one PostgreSQL instance or PgBouncer target and serves metrics to Prometheus or VictoriaMetrics'
   media:
     ratio: 1fr 0.94fr
     max_width: 500px
@@ -38,7 +38,7 @@ metrics:
   columns: 3
   link_label: Inspect
   items:
-    - value: 460
+    - value: 462
       label: Metric definitions
       desc: across the bundled SQL collectors
       icon: fa-solid fa-chart-line

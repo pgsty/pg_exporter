@@ -6,13 +6,13 @@ lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
-summary: "v1.5.0 target-state guarantees, the v1.6.0 independent health-probe amendment, and v1.7.0 (unreleased) startup application_name and PgBouncer 1.26+ login metrics."
+summary: "v1.5.0 target-state guarantees, the v1.6.0 independent health-probe amendment, and v1.7.0 startup application_name and PgBouncer 1.26+ login metrics."
 ---
 
-> The original contract shipped in **v1.5.0** and the health-probe amendment in **v1.6.0**. **v1.7.0 (unreleased)** sets PostgreSQL application names at connection startup and adds PgBouncer login statistics.<br>
-> The original decision dates to 2026-10-23. The health-probe amendment was decided and verified on 2026-11-09, and the v1.7.0 amendments on 2026-12-04 (last verified on `main` on 2026-12-06).<br>
-> **Scope:** v1.5.0 (`1891254`), v1.6.0 (`6bee809`), and `main` targeting v1.7.0 (`b8fb832`, `c6d7b4d`). Covers target URL handling and database identity, metadata-driven collector selection, HTTP health snapshots, YAML durations, metrics-route validation, startup `application_name`, and PgBouncer 1.26+ stats.<br>
-> **Delivery:** v1.5.0 and v1.6.0 are tagged and published on GitHub Releases and Docker Hub; the v1.7.0 amendments are merged on `main` and await the v1.7.0 tag, release artifacts, deployment, and production verification.
+> The original contract shipped in **v1.5.0**, the health-probe amendment in **v1.6.0**, and startup PostgreSQL application names plus PgBouncer 1.26+ login statistics in **v1.7.0**.<br>
+> The original decision dates to 2026-10-23. The health-probe amendment was decided and verified on 2026-11-09, and the v1.7.0 amendments on 2026-12-04 (verified at release `364287d` on 2026-12-06).<br>
+> **Scope:** v1.5.0 (`1891254`), v1.6.0 (`6bee809`), and v1.7.0 (`364287d`). Covers target URL handling and database identity, metadata-driven collector selection, HTTP health snapshots, YAML durations, metrics-route validation, startup `application_name`, and PgBouncer 1.26+ stats.<br>
+> **Delivery:** Tags `v1.5.0`, `v1.6.0`, and `v1.7.0` and their GitHub Release packages, archives, checksums, and Docker images are published. Production deployment and production-load verification remain separate.
 
 ## Target identity {#target-identity}
 
@@ -22,7 +22,7 @@ Use the existing `lib/pq` parser to determine the database name for the supporte
 
 When `PG_EXPORTER_URL_FILE` is selected, empty or whitespace-only contents must fail startup. This is the file containing the connection URL; it is not a TLS private-key check.
 
-**v1.7.0, merged on `main` (unreleased).** A PostgreSQL precheck previously ran `SET application_name` on one pooled session. A health probe could open another session with a different name, and the precheck overwrote names supplied by operators. Each PostgreSQL connection now sends the name resolved by `lib/pq` at startup, using `pg_exporter` if empty. This also covers discovery and reconnection and removes that `SET` round trip; [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/) further combines `server_version_num` into the metadata query for a single-RTT precheck. PgBouncer admin connections keep the driver's settings. Tagging, release artifacts, and production verification are pending.
+**Shipped in v1.7.0.** A PostgreSQL precheck previously ran `SET application_name` on one pooled session. A health probe could open another session with a different name, and the precheck overwrote names supplied by operators. Each PostgreSQL connection now sends the name resolved by `lib/pq` at startup, using `pg_exporter` if empty. This also covers discovery and reconnection and removes that `SET` round trip; [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/) further combines `server_version_num` into the metadata query for a single-RTT precheck. PgBouncer admin connections keep the driver's settings.
 
 ## Collector selection {#collector-selection}
 
@@ -30,7 +30,7 @@ Successful metadata prechecks invalidate the query plan when username, schema me
 
 ### PgBouncer 1.26 login statistics {#pgbouncer-login-stats}
 
-**v1.7.0, merged on `main` (unreleased).** Decision on 2026-12-04, last verified on `main` on 2026-12-06 against PgBouncer 1.24.1, 1.25.1, and 1.26.1. Merged on `main`; tag v1.7.0, stable packages, deployment, and production verification are pending.
+**Shipped in v1.7.0.** Decision on 2026-12-04, verified against PgBouncer 1.24.1, 1.25.1, and 1.26.1 and shipped in v1.7.0 (`364287d`). Production deployment and production-load verification remain separate.
 
 PgBouncer 1.26 added two columns to `SHOW STATS`. Select the 25-column branch from 1.26 onward and the 23-column branch for 1.24–1.25. A shared definition would warn about missing or extra columns on every refresh. Both bundles follow PgBouncer's existing naming and per-database labels. The total counts successful logins and the average reports logins per second over the last statistics period.
 

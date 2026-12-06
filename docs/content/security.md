@@ -42,9 +42,9 @@ GRANT SELECT (oid) ON pg_catalog.pg_subscription TO monitor;
 
 It does not expose `subconninfo`. PostgreSQL 14+ needs no extra grant under the standard catalog ACLs. See [subscription identity and receiver states](/collectors/#subscription-identity-and-receiver-states) for the upgrade contract.
 
-Grant `CONNECT` on each monitored database if your cluster has revoked it from `PUBLIC`. Grant access to optional views, functions, and schemas as needed; the exporter does not require a superuser. **In v1.7.0 (unreleased)**, `pg_table`, `pg_index`, and `pg_seq` query PostgreSQL statistics views rather than `pg_index` or `pg_sequence` directly, and sequences without `USAGE` or `SELECT` privilege report `pg_seq_last_value` as `NaN` while retaining I/O counters.
+Grant `CONNECT` on each monitored database if your cluster has revoked it from `PUBLIC`. Grant access to optional views, functions, and schemas as needed; the exporter does not require a superuser. Since v1.7.0, `pg_table`, `pg_index`, and `pg_seq` query PostgreSQL statistics views rather than `pg_index` or `pg_sequence` directly, and sequences without `USAGE` or `SELECT` privilege report `pg_seq_last_value` as `NaN` while retaining I/O counters.
 
-Size the connection limit for the selected databases. The main target pool allows up to three connections, and each additional discovered database allows one. In v1.6.x, five connections fit a small target; **in v1.7.0 (unreleased)**, up to four discovered databases collect concurrently (up to seven active sessions per exporter), so allow at least seven connections when three or more databases are discovered, and increase it when monitoring larger estates or sharing the role between exporters.
+Size the connection limit for the selected databases. The main target pool allows up to three connections, and each additional discovered database allows one. In v1.6.x, five connections fit a small target; since v1.7.0, up to four discovered databases collect concurrently (up to seven active sessions per exporter), so allow at least seven connections when three or more databases are discovered, and increase it when monitoring larger estates or sharing the role between exporters.
 
 For PgBouncer, add the monitoring account to `stats_users` and connect to the `pgbouncer` admin database. The bundled collectors use `SHOW` commands and do not need `admin_users` privileges.
 
@@ -131,7 +131,7 @@ basic_auth_users:
 pg_exporter --web.config.file=/etc/pg_exporter/web.yml
 ```
 
-Generate a bcrypt hash without placing the cleartext password in the file, for example with `htpasswd -nBC 10 prometheus`. See the authoritative [exporter-toolkit web configuration](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md) for mTLS, headers, and rate limiting (**in v1.7.0 (unreleased)**, `rate_limit` edits apply on the next HTTP request).
+Generate a bcrypt hash without placing the cleartext password in the file, for example with `htpasswd -nBC 10 prometheus`. See the authoritative [exporter-toolkit web configuration](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md) for mTLS, headers, and rate limiting (since v1.7.0, `rate_limit` edits apply on the next HTTP request).
 
 With Basic Auth enabled, configure the Prometheus scrape job accordingly:
 
@@ -150,9 +150,9 @@ scrape_configs:
 
 ## Protect Configuration Files {#protect-configuration-files}
 
-On Linux, preserve the permissions set by your package. GitHub v1.6.1 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
+On Linux, preserve the permissions set by your package. GitHub v1.7.0 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
 
-On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0120-pg_meta.yml)
+On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0120-pg_meta.yml)
 
 Review custom labels before deployment. Database names, customer identifiers, tenant names, and SQL fingerprints can reach remote storage, alerts, and dashboards as Prometheus labels.
 
@@ -171,4 +171,4 @@ See [Production Deployment](/deploy/) for service examples and [Troubleshooting]
 
 ## Toolchain security updates {#toolchain-security-updates}
 
-v1.6.1 uses Go 1.27.4 and refreshed modules, including `x/net` 0.62.0; **v1.7.0 (unreleased)** builds with Go 1.27.4 and updates `x/net` to 0.63.0, `x/crypto` to 0.59.0, `exporter-toolkit` to 0.21.0, and `prometheus/common` to 0.74.0. Both retain the security fixes documented for v1.5.0. The [release security notes](/release/v1.5.0/#security-updates) list the fixed CVEs and distinguish static symbol/package matches from unimported module advisories. Upgrade the rebuilt binary as well as its collector configuration; updating the host compiler alone does not repair an existing binary.
+v1.6.1 uses Go 1.27.4 and refreshed modules, including `x/net` 0.62.0; v1.7.0 builds with Go 1.27.4 and updates `x/net` to 0.63.0, `x/crypto` to 0.59.0, `exporter-toolkit` to 0.21.0, and `prometheus/common` to 0.74.0. Both retain the security fixes documented for v1.5.0. The [release security notes](/release/v1.5.0/#security-updates) list the fixed CVEs and distinguish static symbol/package matches from unimported module advisories. Upgrade the rebuilt binary as well as its collector configuration; updating the host compiler alone does not repair an existing binary.

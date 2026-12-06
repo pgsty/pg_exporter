@@ -45,7 +45,7 @@ The driver accepts connection defaults such as `PGHOST`, `PGPORT`, `PGUSER`,
 `PGSERVICE`, `PGSERVICEFILE`, `PGSYSCONFDIR`, `PGLOCALEDIR`, and `PGREALM` at startup, so ambient service-file or locale/Kerberos settings do not override the target.
 Use [Deployment](/deploy/) for credential-file setup.
 
-**In v1.7.0 (unreleased)**, every PostgreSQL connection, including connections to discovered databases, uses the application name resolved by `lib/pq`. An empty name defaults to `pg_exporter`. Set `application_name` in the URL or `PGAPPNAME` in the environment to identify the exporter in `pg_stat_activity`. PgBouncer admin connections use the driver's own settings.
+Since v1.7.0, every PostgreSQL connection, including connections to discovered databases, uses the application name resolved by `lib/pq`. An empty name defaults to `pg_exporter`. Set `application_name` in the URL or `PGAPPNAME` in the environment to identify the exporter in `pg_stat_activity`. PgBouncer admin connections use the driver's own settings.
 
 ## Collection Flags {#collection-flags}
 
@@ -75,7 +75,7 @@ YAML metrics. `--disable-intro` also hides `pg_up`, `pg_version`, and
 `--disable-cache` bypasses the main result cache; each predicate keeps its own
 configured cache.
 
-`--connect-timeout` applies to each metadata precheck operation and to the health probe (**in v1.7.0 (unreleased)**, each PostgreSQL precheck runs in a single SQL round trip under one `--connect-timeout` budget). A nonpositive value uses 100 ms. Set the DSN `connect_timeout` (seconds) to bound connection establishment. Collector SQL uses the separate YAML `timeout` (seconds).
+`--connect-timeout` applies to each metadata precheck operation and to the health probe (since v1.7.0, each PostgreSQL precheck runs in a single SQL round trip under one `--connect-timeout` budget). A nonpositive value uses 100 ms. Set the DSN `connect_timeout` (seconds) to bound connection establishment. Collector SQL uses the separate YAML `timeout` (seconds).
 
 If a newly discovered database times out during precheck, the exporter tries it again on the next scrape. Raise `--connect-timeout` if normal prechecks regularly take longer than 100 ms.
 

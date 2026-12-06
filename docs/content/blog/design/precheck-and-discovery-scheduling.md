@@ -6,13 +6,13 @@ lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
-summary: "The v1.7.0 candidate uses one-round-trip prechecks, staggered connection recycling and up to four concurrent database scrapes. Known databases keep collecting through a main database catalog error."
+summary: "Shipped in v1.7.0: one-round-trip prechecks, staggered connection recycling, and up to four concurrent database scrapes. Known databases keep collecting through a main database catalog error."
 ---
 
-> **Status:** Implemented, unreleased (pending v1.7.0).<br>
+> **Status:** Shipped in v1.7.0.<br>
 > **Decision / Last verification:** 2026-12-06.<br>
-> **Scope:** `main` targeting v1.7.0 with Go 1.27.4 and `github.com/lib/pq` v1.12.3. Covers PostgreSQL prechecks, connection lifetime, scheduling of discovered databases, and sampling and privileges for the bundled table, index, and sequence collectors.<br>
-> **Delivery:** Implemented on `main`. Go race tests, live multi-database scrapes, documentation checks, and local snapshot archive, RPM, and DEB checks passed. The stable v1.7.0 tag and packages, deployment, and production verification are pending.
+> **Scope:** v1.7.0 at source `364287d` on `main` with Go 1.27.4 and `github.com/lib/pq` v1.12.3. Covers PostgreSQL prechecks, connection lifetime, scheduling of discovered databases, and sampling and privileges for the bundled table, index, and sequence collectors.<br>
+> **Delivery:** Tag `v1.7.0` points to `364287d`; [CI](https://github.com/pgsty/pg_exporter/actions/runs/47618555358) and the [Release workflow](https://github.com/pgsty/pg_exporter/actions/runs/47618725301) passed, and the GitHub Release, archives, RPM/DEB packages, checksums, and multi-arch Docker images are published. Production deployment and production-load verification remain separate.
 
 ## Context {#context}
 

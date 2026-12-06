@@ -12,8 +12,8 @@ tags: [Design, PostgreSQL, PgBouncer]
 
 > **状态：** 已采纳（继续保留现有 `github.com/lib/pq` 驱动）。<br>
 > **决策／最后核验：** 2026-12-05（2026-12-06 在 `main` 复核）。<br>
-> **范围：** `main`（`cd85e6e` 及后续提交），`github.com/lib/pq` v1.12.3、Go 1.27.4，与 `pgx` v5.13.0 在 PostgreSQL 9.1–19 和 PgBouncer 1.8–1.26.1 上对照。<br>
-> **交付：** 设计记录已合入 `main`（协议复测程序归档于 `60253bf:research/pgx`）。保留 `lib/pq` 维持既有运行行为；打标签、打包、部署与生产验证随 v1.7.0 发布门禁推进。
+> **范围：** `main` 上的 v1.7.0（`364287d`，自 `cd85e6e` 起），`github.com/lib/pq` v1.12.3、Go 1.27.4，与 `pgx` v5.13.0 在 PostgreSQL 9.1–19 和 PgBouncer 1.8–1.26.1 上对照。<br>
+> **交付：** 设计记录已合入 `main`（协议复测程序归档于 `60253bf:research/pgx`），并随 `v1.7.0`（`364287d`）完成打标、压缩包、RPM／DEB、校验和与 Docker 镜像发布。生产部署与生产负载验证仍属独立步骤。
 
 ## 回退的直接原因 {#why-reverted}
 

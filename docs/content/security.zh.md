@@ -42,9 +42,9 @@ GRANT SELECT (oid) ON pg_catalog.pg_subscription TO monitor;
 
 该授权不开放 `subconninfo`。PG14+ 在标准目录 ACL 下无需额外授权，升级约定见[订阅身份与接收器状态](/zh/collectors/#subscription-identity-and-receiver-states)。
 
-如果集群撤销了 `PUBLIC` 的数据库连接权限，为监控角色授予各目标库的 `CONNECT`。可选视图、函数与 Schema 按需授权；exporter 无需超级用户权限。**v1.7.0（待发布）** 中，`pg_table`、`pg_index` 与 `pg_seq` 通过 PostgreSQL 统计视图而非直接读取 `pg_index` 或 `pg_sequence` 采集指标；缺少序列 `USAGE` 或 `SELECT` 权限时，`pg_seq_last_value` 输出 `NaN` 并保留块读写计数。
+如果集群撤销了 `PUBLIC` 的数据库连接权限，为监控角色授予各目标库的 `CONNECT`。可选视图、函数与 Schema 按需授权；exporter 无需超级用户权限。自 v1.7.0 起，`pg_table`、`pg_index` 与 `pg_seq` 通过 PostgreSQL 统计视图而非直接读取 `pg_index` 或 `pg_sequence` 采集指标；缺少序列 `USAGE` 或 `SELECT` 权限时，`pg_seq_last_value` 输出 `NaN` 并保留块读写计数。
 
-按监控库数量设置连接上限。主目标连接池最多三个连接，每个额外发现的数据库最多一个。v1.6.x 下五个连接适合小规模目标；**v1.7.0（待发布）** 最多并发采集四个已发现数据库（单个 exporter 峰值最多七个并发会话），自动发现三个及以上数据库时应至少预留七个连接，监控更多数据库或多个 exporter 共用角色时相应提高上限。
+按监控库数量设置连接上限。主目标连接池最多三个连接，每个额外发现的数据库最多一个。v1.6.x 下五个连接适合小规模目标；自 v1.7.0 起，最多并发采集四个已发现数据库（单个 exporter 峰值最多七个并发会话），自动发现三个及以上数据库时应至少预留七个连接，监控更多数据库或多个 exporter 共用角色时相应提高上限。
 
 监控 PgBouncer 时，将监控账号加入 `stats_users`，并连接 `pgbouncer` 管理数据库。内置采集器使用 `SHOW` 命令，无需 `admin_users` 权限。
 
@@ -131,7 +131,7 @@ basic_auth_users:
 pg_exporter --web.config.file=/etc/pg_exporter/web.yml
 ```
 
-请生成 bcrypt 哈希，不要把明文密码写进文件，例如使用 `htpasswd -nBC 10 prometheus`。mTLS、响应头与限流配置以 [exporter-toolkit Web 配置](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md)为准（**v1.7.0（待发布）** 修改 `rate_limit` 后在下一个 HTTP 请求即生效）。
+请生成 bcrypt 哈希，不要把明文密码写进文件，例如使用 `htpasswd -nBC 10 prometheus`。mTLS、响应头与限流配置以 [exporter-toolkit Web 配置](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md)为准（自 v1.7.0 起，修改 `rate_limit` 后在下一个 HTTP 请求即生效）。
 
 启用 Basic Auth 后，Prometheus 抓取任务也要配置认证：
 
@@ -150,9 +150,9 @@ scrape_configs:
 
 ## 保护配置文件 {#protect-configuration-files}
 
-在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.6.1 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
+在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.7.0 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
 
-在 PG13+ 上，默认指标 `pg_meta_info` 会将 `primary_conninfo` 的值作为标签导出。请将复制密码放在 PostgreSQL 操作系统账号可读的密码文件中。若要从指标中移除上游连接设置，可将实际使用的 `pg_meta` 分支中的 `primary_conninfo` 列设为 `usage: DISCARD` 后重载 YAML。这会改变该指标的标签集。[该版本的采集器定义](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0120-pg_meta.yml)
+在 PG13+ 上，默认指标 `pg_meta_info` 会将 `primary_conninfo` 的值作为标签导出。请将复制密码放在 PostgreSQL 操作系统账号可读的密码文件中。若要从指标中移除上游连接设置，可将实际使用的 `pg_meta` 分支中的 `primary_conninfo` 列设为 `usage: DISCARD` 后重载 YAML。这会改变该指标的标签集。[该版本的采集器定义](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0120-pg_meta.yml)
 
 部署前也要审查自定义标签。数据库名、客户标识、租户名和 SQL 指纹都可能随 Prometheus 标签进入远端存储、告警和仪表盘。
 
@@ -171,4 +171,4 @@ curl --cacert /etc/prometheus/ca/pg_exporter-ca.crt \
 
 ## 工具链安全更新 {#toolchain-security-updates}
 
-v1.6.1 使用 Go 1.27.4 与更新后的依赖（包括 `x/net` 0.62.0）；**v1.7.0（待发布）** 使用 Go 1.27.4 并将 `x/net` 升至 0.63.0、`x/crypto` 升至 0.59.0、`exporter-toolkit` 升至 0.21.0、`prometheus/common` 升至 0.74.0。两者均保留 v1.5.0 已记录的安全修复。[发布安全说明](/zh/release/v1.5.0/#security-updates)列出了纳入的 CVE 修复，并区分静态符号／包匹配与未导入模块的公告。升级时替换重新构建的二进制及配套采集器配置；仅更新主机编译器不会修复已有二进制。
+v1.6.1 使用 Go 1.27.4 与更新后的依赖（包括 `x/net` 0.62.0）；v1.7.0 使用 Go 1.27.4 并将 `x/net` 升至 0.63.0、`x/crypto` 升至 0.59.0、`exporter-toolkit` 升至 0.21.0、`prometheus/common` 升至 0.74.0。两者均保留 v1.5.0 已记录的安全修复。[发布安全说明](/zh/release/v1.5.0/#security-updates)列出了纳入的 CVE 修复，并区分静态符号／包匹配与未导入模块的公告。升级时替换重新构建的二进制及配套采集器配置；仅更新主机编译器不会修复已有二进制。

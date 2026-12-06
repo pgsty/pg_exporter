@@ -32,7 +32,7 @@ On a host with the PIG CLI, run `pig pe list` to list the `pg_` metric families 
 
 Each request collects metrics from the main target and any discovered databases. Collectors with a valid cache return their cached results.
 
-**In v1.7.0 (unreleased)**, clients can request Prometheus text format 1.0.0 with `Accept: text/plain; version=1.0.0`. The default is 0.0.4.
+Since v1.7.0, clients can request Prometheus text format 1.0.0 with `Accept: text/plain; version=1.0.0`. The default is 0.0.4.
 
 ```bash
 curl -fsS http://127.0.0.1:9630/metrics
@@ -56,7 +56,7 @@ A database failure can still produce HTTP 200 with `pg_up 0`. Check the metrics 
 
 Since v1.6.0, at most two metrics requests are admitted across collection, waiting, and response writing. Scrape passes run one at a time. The second request waits within its remaining budget, and further requests receive HTTP 503. The budget is 30 seconds, shortened by a valid positive finite `X-Prometheus-Scrape-Timeout-Seconds` header. A canceled waiter executes no SQL.
 
-**In v1.7.0 (unreleased)**, the exporter scrapes the main database first, then up to four discovered databases concurrently. If the main metadata query times out or lacks a catalog privilege, the response can contain both `pg_up 0` and fresh samples from previously discovered databases. If the precheck fails to dial the shared endpoint or PostgreSQL cannot accept connections (`57P03`), the exporter skips those databases for the pass.
+Since v1.7.0, the exporter scrapes the main database first, then up to four discovered databases concurrently. If the main metadata query times out or lacks a catalog privilege, the response can contain both `pg_up 0` and fresh samples from previously discovered databases. If the precheck fails to dial the shared endpoint or PostgreSQL cannot accept connections (`57P03`), the exporter skips those databases for the pass.
 
 Cancellation stops starting additional queued collectors or databases. A started collector with a positive timeout finishes its predicate chain and main SQL within their shared deadline and caches the result normally. A negative timeout removes that deadline: the query then follows request cancellation. An interrupted collection returns 503 if the connection still permits a response. Driver/network delays mean these deadlines are not hard wall-clock limits; configure the DSN `connect_timeout` for connection handshakes.
 
@@ -199,11 +199,11 @@ Reload replaces collector definitions, clears their caches and query statistics,
 
 On Unix, `SIGHUP` and `SIGUSR1` also reload configuration. `SIGTERM` terminates the process without waiting for active HTTP requests to finish. Restart the process to change the connection URL, labels, tags, or listen address. Restrict management access with a firewall, reverse proxy, or `--web.config.file`; see [Security](/security/).
 
-**In v1.7.0 (unreleased)**, edits to `rate_limit` in `--web.config.file` take effect on the next HTTP request.
+Since v1.7.0, edits to `rate_limit` in `--web.config.file` take effect on the next HTTP request.
 
 ### GET /explain {#get-explain}
 
-Returns plain-text definitions of the main target’s selected collectors, including SQL, tags, TTL, timeout, and metric mappings (**in v1.7.0 (unreleased)**, equal-priority branches appear in deterministic branch-name order). The output is empty before the first plan and immediately after a reload. Scrape first:
+Returns plain-text definitions of the main target’s selected collectors, including SQL, tags, TTL, timeout, and metric mappings (since v1.7.0, equal-priority branches appear in deterministic branch-name order). The output is empty before the first plan and immediately after a reload. Scrape first:
 
 ```bash
 curl -fsS http://127.0.0.1:9630/metrics >/dev/null

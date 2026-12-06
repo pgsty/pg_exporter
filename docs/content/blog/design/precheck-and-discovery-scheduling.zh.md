@@ -6,13 +6,13 @@ lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
-summary: "v1.7.0 候选版采用单往返预检、连接错峰回收和最多四库并发采集。主连接库遇到目录权限错误时，已发现的子库仍然采集。"
+summary: "已随 v1.7.0 发布：采用单往返预检、连接错峰回收和最多四库并发采集；主连接库遇到目录权限错误时，已发现的子库仍然采集。"
 ---
 
-> **状态：** 已实现，待发布（计划随 v1.7.0 发布）。<br>
+> **状态：** 已随 v1.7.0 发布。<br>
 > **决策／最后核验：** 2026-12-06。<br>
-> **范围：** `main`（v1.7.0 待发布），Go 1.27.4、`github.com/lib/pq` v1.12.3。涵盖 PostgreSQL 预检、连接寿命、已发现子库的采集调度，以及内置表、索引和序列采集器的采样与权限。<br>
-> **交付：** 已在 `main` 实现，通过 Go 竞态测试、真实多库抓取、文档检查，以及本地快照归档、RPM 和 DEB 验证。v1.7.0 正式标签和发布包、部署及生产验证待完成。
+> **范围：** `main` 上的 v1.7.0（源码 `364287d`），Go 1.27.4、`github.com/lib/pq` v1.12.3。涵盖 PostgreSQL 预检、连接寿命、已发现子库的采集调度，以及内置表、索引和序列采集器的采样与权限。<br>
+> **交付：** `v1.7.0` 标签指向 `364287d`；[CI](https://github.com/pgsty/pg_exporter/actions/runs/47618555358) 与 [Release 工作流](https://github.com/pgsty/pg_exporter/actions/runs/47618725301)通过，GitHub Release、压缩包、RPM／DEB、校验和及多架构 Docker 镜像已发布。生产部署与生产负载验证仍属独立步骤。
 
 ## 背景 {#context}
 

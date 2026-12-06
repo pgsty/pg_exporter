@@ -34,6 +34,6 @@ cascade:
 
 This archive covers all **{{< param tagged_versions >}} repository tags**, from `v0.0.1` to `v{{< param version >}}`, with a release note in English and Chinese for each version.
 
-GitHub has published Releases for 36 versions. Dates use the Release publication time, or the tag commit time for `v0.0.1` and `v0.0.5`, which have tags only. All dates use Asia/Shanghai (`UTC+08:00`). The `v0.0.4` and `v0.1.0` Releases offer GitHub’s source archives but have no uploaded binaries. [Git tags](https://github.com/pgsty/pg_exporter/tags) · [GitHub Releases](https://github.com/pgsty/pg_exporter/releases)
+GitHub has published Releases for 37 versions. Dates use the Release publication time, or the tag commit time for `v0.0.1` and `v0.0.5`, which have tags only. All dates use Asia/Shanghai (`UTC+08:00`). The `v0.0.4` and `v0.1.0` Releases offer GitHub’s source archives but have no uploaded binaries. [Git tags](https://github.com/pgsty/pg_exporter/tags) · [GitHub Releases](https://github.com/pgsty/pg_exporter/releases)
 
 For current packages and installation commands, use [Downloads](/download/).

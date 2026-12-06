@@ -2,7 +2,7 @@
 title: "Snapshot Histograms Are Gauges, Not Counters"
 linkTitle: "Snapshot Histograms"
 date: "2026-07-11T22:06:29+08:00"
-lastmod: "2026-11-12T00:00:00+08:00"
+lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 description: "Why SQL snapshot distributions expose bucket, count, and sum as Gauge series"
 summary: "Shipped in v1.4.0. Each SQL execution builds a fresh distribution. Buckets, count, and sum are Gauges and can decrease between scrapes."
@@ -14,8 +14,8 @@ A scalar metric cannot describe the distribution of a changing population. One 3
 
 > **Status:** Shipped in [v1.4.0](/release/v1.4.0/).<br>
 > **Decision date:** 2026-07-11; revised on 2026-07-17.<br>
-> **Last verified:** 2026-11-12.<br>
-> **Scope:** `HISTOGRAM` columns and the `pg_xact_age` collector in stable `v1.6.1` at `d0dead1`; snapshot semantics first shipped in v1.4.0.<br>
+> **Last verified:** 2026-12-06.<br>
+> **Scope:** `HISTOGRAM` columns and the `pg_xact_age` collector in stable `v1.7.0` at `364287d`; snapshot semantics first shipped in v1.4.0.<br>
 > **Delivery:** Implementation, merge, release tag, and package publication completed. Focused local tests passed. Deployment and production operation remain unverified.
 
 A PG Exporter snapshot Histogram groups the observations returned by one SQL execution. Each execution starts a new distribution. The exporter exposes its buckets, count, and sum as Gauge series because their values can decrease.

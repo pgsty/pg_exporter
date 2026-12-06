@@ -67,7 +67,7 @@ CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 1
 GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 ```
 
-On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. The main PostgreSQL pool allows up to three connections and each additional database one; **in v1.7.0 (unreleased)**, up to four discovered databases collect concurrently (up to seven sessions at once per exporter, recycled across a staggered 10–12 minute lifetime). Size the role’s connection limit for all exporters using the account and grant `CONNECT` on each monitored database. [Database permissions](/security/#use-a-dedicated-database-role)
+On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. The main PostgreSQL pool allows up to three connections and each additional database one; since v1.7.0, up to four discovered databases collect concurrently (up to seven sessions at once per exporter, recycled across a staggered 10–12 minute lifetime). Size the role’s connection limit for all exporters using the account and grant `CONNECT` on each monitored database. [Database permissions](/security/#use-a-dedicated-database-role)
 
 ### Manage Passwords with .pgpass {#manage-passwords-with-pgpass}
 
@@ -97,7 +97,7 @@ Beyond `/metrics`, the `/reload`, `/explain`, and `/stat` management endpoints l
 
 ## Systemd Deployment (RPM/DEB packages) {#systemd-deployment-rpmdeb-packages}
 
-The packaged service runs `/usr/bin/pg_exporter` as `prometheus` and loads collectors from `/etc/pg_exporter.yml`. In the v1.6.1 GitHub release, the DEB installs the unit under `/lib/systemd/system/` and the RPM uses `/usr/lib/systemd/system/`. The `1.6.1-1PGSTY` packages in `pigsty-infra` use `/usr/lib/systemd/system/` for both formats. Run `systemctl show -p FragmentPath pg_exporter` to find the loaded unit. See the [package file layout](/install/#file-layout).
+The packaged service runs `/usr/bin/pg_exporter` as `prometheus` and loads collectors from `/etc/pg_exporter.yml`. In the v1.7.0 GitHub release, the DEB installs the unit under `/lib/systemd/system/` and the RPM uses `/usr/lib/systemd/system/`. The `1.6.1-1PGSTY` packages in `pigsty-infra` use `/usr/lib/systemd/system/` for both formats. Run `systemctl show -p FragmentPath pg_exporter` to find the loaded unit. See the [package file layout](/install/#file-layout).
 
 Edit `/etc/default/pg_exporter` to set the target URL and any environment settings, such as `PG_EXPORTER_INCLUDE_DATABASE`. The unit passes `PG_EXPORTER_OPTS` to the binary for command-line flags such as `--log.level` and `--web.config.file`. Package upgrades preserve local edits to the environment and collector files.
 
@@ -256,7 +256,7 @@ The URL database is always monitored. Discovery considers other databases with `
 
 - Cluster-level collectors (`tags: [cluster]`) run once on the main connection.
 - Database-level collectors also run on discovered databases. Bundled collectors use `datname` labels to identify results. Custom SQL must supply its declared labels.
-- In v1.7.0 (unreleased), up to four discovered databases collect concurrently. Each successful main precheck updates the database list. If the main precheck lacks catalog access or its query times out, collection continues using the last successful list. A failed dial or a server refusing connections with `57P03` skips the discovered databases for that pass. With multiple hosts, all reported failures must meet this condition.
+- Since v1.7.0, up to four discovered databases collect concurrently. Each successful main precheck updates the database list. If the main precheck lacks catalog access or its query times out, collection continues using the last successful list. A failed dial or a server refusing connections with `57P03` skips the discovered databases for that pass. With multiple hosts, all reported failures must meet this condition.
 - `--no-auto-discovery` restricts collection to the URL database.
 
 ## Monitoring PgBouncer {#monitoring-pgbouncer}

@@ -42,7 +42,7 @@ URL 中省略的字段可由驱动支持的环境变量补齐，例如 `PGHOST`�
 `PGDATABASE` 与 `PGPASSFILE`。PG Exporter 启动时会清除 `PGSERVICE`、`PGSERVICEFILE`、`PGSYSCONFDIR`、`PGLOCALEDIR` 和 `PGREALM`，
 避免外部服务文件、系统配置目录或区域／Kerberos 环境变量干扰连接目标。凭据文件的设置方法见[生产部署](/zh/deploy/)。
 
-**v1.7.0（待发布）** 在每条 PostgreSQL 连接建立时使用 `lib/pq` 解析出的应用名，包括自动发现的数据库连接。名称为空时取 `pg_exporter`。可在 URL 中指定 `application_name` 或设置环境变量 `PGAPPNAME`，以便在 `pg_stat_activity` 中识别导出器。连接 PgBouncer 管理库时沿用驱动自身的设置。
+自 v1.7.0 起，每条 PostgreSQL 连接建立时使用 `lib/pq` 解析出的应用名，包括自动发现的数据库连接。名称为空时取 `pg_exporter`。可在 URL 中指定 `application_name` 或设置环境变量 `PGAPPNAME`，以便在 `pg_stat_activity` 中识别导出器。连接 PgBouncer 管理库时沿用驱动自身的设置。
 
 ## 采集参数 {#collection-flags}
 
@@ -70,7 +70,7 @@ URL 中省略的字段可由驱动支持的环境变量补齐，例如 `PGHOST`�
 Go/进程指标与健康端点仍然可用。`--disable-cache` 绕过主查询结果缓存，
 谓词查询仍使用各自配置的缓存。
 
-`--connect-timeout` 用于每次元数据预检操作和健康探测（**v1.7.0（待发布）** 将每次 PostgreSQL 预检合并为单个 `--connect-timeout` 预算下的一次 SQL 往返），非正值按 100 毫秒处理。连接建立的超时可通过 DSN 参数 `connect_timeout` 设置，单位为秒。采集器 SQL 使用独立的 YAML `timeout`，单位也是秒。
+`--connect-timeout` 用于每次元数据预检操作和健康探测（自 v1.7.0 起，每次 PostgreSQL 预检合并为单个 `--connect-timeout` 预算下的一次 SQL 往返），非正值按 100 毫秒处理。连接建立的超时可通过 DSN 参数 `connect_timeout` 设置，单位为秒。采集器 SQL 使用独立的 YAML `timeout`，单位也是秒。
 
 新发现的数据库如果在预检时超时，导出器会在下次抓取时重试。正常预检经常超过 100 毫秒时，可以调大 `--connect-timeout`。
 

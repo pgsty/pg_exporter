@@ -51,7 +51,7 @@ sudo -u prometheus /usr/bin/pg_exporter \
   --dry-run >/dev/null
 ```
 
-`--dry-run` parses and explains the raw configuration without needing a live database. A config directory ignores ordinary subdirectories and loads `.yaml` / `.yml` entries in alphabetic order (**in v1.7.0 (unreleased)**, `.yml` / `.yaml` symlinks to collector directories are followed and cyclic directory symlinks are skipped with a warning); a duplicate top-level branch name from a later file overrides the earlier definition.
+`--dry-run` parses and explains the raw configuration without needing a live database. A config directory ignores ordinary subdirectories and loads `.yaml` / `.yml` entries in alphabetic order (since v1.7.0, `.yml` / `.yaml` symlinks to collector directories are followed and cyclic directory symlinks are skipped with a warning); a duplicate top-level branch name from a later file overrides the earlier definition.
 
 ### Invalid telemetry path {#invalid-telemetry-path}
 
@@ -98,7 +98,7 @@ After diagnosis, restore `--log.level=info` and restart the service.
 
 The packaged service runs as `prometheus`; testing as your shell user can therefore succeed while the service fails.
 
-The exporter checks the target once before opening the HTTP listener. By default, it starts serving HTTP even if that check fails. Health probes and subsequent scrapes retry. Use `--fail-fast` when initial failure should stop the process. To check connectivity once and exit, use `--explain --fail-fast`. **In v1.7.0 (unreleased)**, if the main database hits a catalog-permission error, login failure, metadata timeout, or fatal collector error after discovery has succeeded once, `/metrics` reports `pg_up 0` while previously discovered databases still emit fresh samples; shared-endpoint dial failures and `57P03` skip peripheral databases for that pass.
+The exporter checks the target once before opening the HTTP listener. By default, it starts serving HTTP even if that check fails. Health probes and subsequent scrapes retry. Use `--fail-fast` when initial failure should stop the process. To check connectivity once and exit, use `--explain --fail-fast`. Since v1.7.0, if the main database hits a catalog-permission error, login failure, metadata timeout, or fatal collector error after discovery has succeeded once, `/metrics` reports `pg_up 0` while previously discovered databases still emit fresh samples; shared-endpoint dial failures and `57P03` skip peripheral databases for that pass.
 
 ## Metrics Are Missing {#metrics-are-missing}
 
@@ -161,7 +161,7 @@ Typical remedies:
 5. Reduce database auto-discovery scope with `include-database` / `exclude-database`.
 6. Control per-object metric cardinality on databases with thousands of tables or indexes.
 
-In v1.6.x, queries and discovered databases are scraped sequentially. In v1.7.0 (unreleased), allow time for the main database followed by up to four discovered databases at a time. Queries within each database remain serial. Keep the full scrape below Prometheus `scrape_timeout` and `scrape_interval`. The HTTP server also has a 30-second write timeout.
+In v1.6.x, queries and discovered databases are scraped sequentially. Since v1.7.0, allow time for the main database followed by up to four discovered databases at a time. Queries within each database remain serial. Keep the full scrape below Prometheus `scrape_timeout` and `scrape_interval`. The HTTP server also has a 30-second write timeout.
 
 ## Reload Fails {#reload-fails}
 
@@ -175,7 +175,7 @@ curl -i -X POST http://127.0.0.1:9630/reload
 
 If a directory reload returns 200 but collector metrics disappear, check for `.yml` or `.yaml` files directly inside the configured directory. A directory with no such files loads zero configured collectors. If YAML files are present but yield no valid collector definitions, reload returns 500 and keeps the previous configuration. If only some collectors disappear, look for `skip config` warnings in the log.
 
-Restart the service after changing the target URL, listen address, logging, namespace, discovery flags, or the path passed to `--web.config.file`. Exporter-toolkit reads the contents of that web configuration file dynamically; certificate, Basic Auth, or (**in v1.7.0 (unreleased)**) `rate_limit` changes at the same path do not use `/reload`.
+Restart the service after changing the target URL, listen address, logging, namespace, discovery flags, or the path passed to `--web.config.file`. Exporter-toolkit reads the contents of that web configuration file dynamically; certificate, Basic Auth, or (since v1.7.0) `rate_limit` changes at the same path do not use `/reload`.
 
 Collector YAML can also be reloaded with `SIGHUP`; Unix builds additionally accept `SIGUSR1`. A reload rebuilds plans on the next scrape and resets per-query statistics.
 

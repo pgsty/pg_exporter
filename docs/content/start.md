@@ -31,7 +31,7 @@ sudo install -m 0644 "pg_exporter-${VERSION}/pg_exporter.yml" /etc/pg_exporter.y
 pg_exporter --version
 ```
 
-The checksum check should print `OK`. For example, the v1.6.1 Linux amd64 build reports `pg_exporter v1.6.1 (built with go1.27.4 on linux/amd64)`.
+The checksum check should print `OK`. For example, the v1.7.0 Linux amd64 build reports `pg_exporter v1.7.0 (built with go1.27.4 on linux/amd64)`.
 
 ## Create a monitoring user {#create-monitoring-user}
 

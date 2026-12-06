@@ -15,7 +15,7 @@ Choose an artifact for the exporter host and a collector configuration for the d
 |:---|:---|:---|
 | PostgreSQL 10-18 | Default support | `pg_exporter.yml` / `config/` |
 | PostgreSQL 19 | Version-specific branches included | Default config; check queries against your server build |
-| PostgreSQL 9.1–9.6 | Legacy collectors | [`legacy/pg_exporter.yml` from the v1.6.1 source tag](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml) ([`main` branch](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml) includes unreleased v1.7.0 OID tie-breakers and PgBouncer 1.26+ stats) |
+| PostgreSQL 9.1–9.6 | Legacy collectors | [`legacy/pg_exporter.yml` from the v1.7.0 source tag](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml) |
 | PostgreSQL 9.0 and older | Unsupported | — |
 | PgBouncer 1.8+ | Version-specific collectors | `0910`-`0940` collector files; connect to the admin database |
 {.full-width .wide .expand}
@@ -30,15 +30,15 @@ The v1.6.0 release baseline passed primary collection as a non-superuser on Post
 
 The v1.6.1 maintenance release passed the full race and Go 1.21 HTTP-mux test suites, module and generated-config gates, six-target cross-builds, RPM/DEB package installation and checksum checks (Debian 12 and Rocky Linux 9), published multi-arch Docker CA/TLS/payload and live streaming-primary verification, and non-superuser (`monitor`) live acceptance across PostgreSQL 9.1–9.6 (`legacy/pg_exporter.yml`), PostgreSQL 10–18 and 19 RC1 primaries (`pg_exporter.yml`), PostgreSQL 18 and 19 RC1 physical streaming standbys, and PgBouncer 1.26.1 with zero query errors. Windows, Linux ppc64le, and Intel macOS artifacts received build/checksum checks rather than runtime acceptance. The [v1.6.1 release note](/release/v1.6.1/#verification-scope) distinguishes CI from release-time tests on live targets.
 
-The **v1.7.0 (unreleased)** candidate on `main` adds `golangci-lint`, AST architecture guards, Docker CI scraping with revoked `pg_index` / `pg_sequence` / `pg_extension` catalog grants, and live non-superuser verification across PostgreSQL 9.1–9.6 (`legacy/pg_exporter.yml`), PostgreSQL 10–19.0 primaries, PostgreSQL 18 and 19 streaming standbys, and PgBouncer 1.8 through 1.26.1. Tagging and published release artifacts remain pending.
+The v1.7.0 release passes the full race and Go 1.21 HTTP-mux suites, `golangci-lint`, AST architecture guards, six-target cross-builds, RPM/DEB package installation and checksum checks, published multi-arch Docker CA/TLS/payload verification, Docker CI scraping with revoked `pg_index` / `pg_sequence` / `pg_extension` catalog grants, and non-superuser (`monitor`) live acceptance across PostgreSQL 9.1–9.6 (`legacy/pg_exporter.yml`), PostgreSQL 10–19.0 primaries, PostgreSQL 18 and 19 streaming standbys, and PgBouncer 1.8 through 1.26.1. See the [v1.7.0 release note](/release/v1.7.0/#verification-scope) for the exact CI and live target breakdown.
 
 ## Metric and Dashboard Compatibility {#metric-compatibility}
 
-An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), and [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
+An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), and [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
 
-### Exporter v1.6.1 → v1.7.0 (unreleased) {#exporter-170-metrics}
+### Exporter v1.6.1 → v1.7.0 {#exporter-170-metrics}
 
-No existing PostgreSQL metric names, label keys, types, histogram buckets, CLI flags, or HTTP routes are removed or renamed. On `main`, the default bundle defines **58 YAML files, 97 branches, 59 namespaces, and 462 distinct metric definitions** (legacy bundle: **39 files, 61 branches, 38 namespaces, 299 metric definitions**):
+No existing PostgreSQL metric names, label keys, types, histogram buckets, CLI flags, or HTTP routes are removed or renamed. In v1.7.0, the default bundle defines **58 YAML files, 97 branches, 59 namespaces, and 462 distinct metric definitions** (legacy bundle: **39 files, 61 branches, 38 namespaces, 299 metric definitions**):
 
 | Surface | Change | Upgrade action |
 |:---|:---|:---|
@@ -79,7 +79,7 @@ No built-in SQL metric names, label keys, types, or units change on the same Pos
 | PgBouncer pool | Maximum connections increase from one to two | Allow one collection connection and one probe connection |
 {.full-width .wide .expand}
 
-The historical v1.6.0, v1.5.0, and PostgreSQL-version migrations still apply when upgrading from older versions. v1.6.1 does not add the experimental `snort` components.
+The historical v1.6.0, v1.5.0, and PostgreSQL-version migrations still apply when upgrading from older versions. v1.7.0 does not add the experimental `snort` components.
 
 ### Exporter v1.4.1 → v1.5.0 {#exporter-150-metrics}
 
@@ -186,7 +186,7 @@ Adapt the selector and matching labels to your target identity; monitor `up` and
 | Docker image | Linux container | amd64, arm64 |
 {.full-width .wide .expand}
 
-Release archives include the binary, merged default configuration, license, environment file, and systemd unit. The archives and RPM/DEB packages carry the default configuration for PostgreSQL 10 and later. For PostgreSQL 9.1–9.6, download the legacy YAML separately from the v1.6.1 source tag. The packaged systemd service is for Linux. [Installation instructions](/install/#compatibility)
+Release archives include the binary, merged default configuration, license, environment file, and systemd unit. The archives and RPM/DEB packages carry the default configuration for PostgreSQL 10 and later. For PostgreSQL 9.1–9.6, download the legacy YAML separately from the v1.7.0 source tag. The packaged systemd service is for Linux. [Installation instructions](/install/#compatibility)
 
 > [!NOTE] RPM name since v1.4.1
 > The GitHub RPM uses the package name and filename prefix `pg-exporter`. It provides and obsoletes the former package name `pg_exporter`. The executable is still `pg_exporter` and the configuration is `/etc/pg_exporter.yml`. See the [package comparison](/install/#file-layout) for `pigsty-infra` builds.

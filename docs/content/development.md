@@ -28,7 +28,7 @@ Stable **v{{< param version >}}** is the reference for the user manuals. The sep
 
 ## Toolchain {#toolchain}
 
-The v1.6.1 tag declares Go **1.27.4**. Use the toolchain required by the revision you build. To build the stable tag:
+The v1.7.0 tag declares Go **1.27.4**. Use the toolchain required by the revision you build. To build the stable tag:
 
 ```bash
 git clone --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git

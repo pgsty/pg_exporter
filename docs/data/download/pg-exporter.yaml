@@ -242,15 +242,15 @@ channels:
       发布压缩包、软件包及其 SHA-256 摘要。在 macOS 上使用 `shasum -a 256 <文件>`
       与对应条目比对。
     checksums: |
-      d0612ad9294497830892a59d302e7f92510ffd7baca4347b7f0b2438efc90277  pg-exporter-1.6.1-1.aarch64.rpm
-      73fe4587efebeb444bf1b80730352bc07e22fcd88b0ac17acb6fb745ec26b9b5  pg-exporter-1.6.1-1.ppc64le.rpm
-      c20c8a802466776f60b7e95103013bb4d461ac7dab76e3d139c3c9158d3f2c82  pg-exporter-1.6.1-1.x86_64.rpm
-      0d6fe86ac43c707accfe10bf90af7b3c61e64242b7d916afff15fe3694a8e5fc  pg-exporter_1.6.1-1_amd64.deb
-      a055f9a724c4c5eb3ac436756448c4ad76024d1d7db5087d72f4369daaeb2ab4  pg-exporter_1.6.1-1_arm64.deb
-      f8500d010e05bd220c1e0978f27f6b053663ec7d0bdeab2bb85088d87c388d4c  pg-exporter_1.6.1-1_ppc64le.deb
-      496c42f329fc265e952c964afaef29ebc7d2d4640180872a735a84eebb962774  pg_exporter-1.6.1.darwin-amd64.tar.gz
-      9ace0b48115497f2b3d7d9e1660e13e6a778472c66c8ec5ff679faa2fa61c662  pg_exporter-1.6.1.darwin-arm64.tar.gz
-      e8fdf64c352081720a53420a2c7ea095654078d5fab5f6213786bb6476791fdf  pg_exporter-1.6.1.linux-amd64.tar.gz
-      91da5400ae31d42925af721c7d5f8eb0befcbb104d8a14ae5f08707abb5e333b  pg_exporter-1.6.1.linux-arm64.tar.gz
-      769e9e56f91787f21478301f9fab1cb7c2791c74f8c355d8e9fbdf818964a5fb  pg_exporter-1.6.1.linux-ppc64le.tar.gz
-      0e118a9815138a6dc0fed95d934aea0ad84dd4a58139371c2d16e47f85681066  pg_exporter-1.6.1.windows-amd64.tar.gz
+      1624b1ca93cb2b8463b5d351c6ddb7c71fff93a9a49c75bedce415885eb942e7  pg-exporter-1.7.0-1.aarch64.rpm
+      6b91231129ebf037de7f0d46c920af70569dcbf10b38276a2a3a6cd48a222a10  pg-exporter-1.7.0-1.ppc64le.rpm
+      1ee490ab43fc3fa87d41444d8440ae4ef75119cf5fc2c34bc2a4920818887320  pg-exporter-1.7.0-1.x86_64.rpm
+      6e1f40cff7de82f6685b91b70214e8162ff50dc27f894698b8d67e5eaf13a2dc  pg-exporter_1.7.0-1_amd64.deb
+      00be2ff9adc54283a5523814bc1b7449bfa8db531d0b0546e5830a3104db31a2  pg-exporter_1.7.0-1_arm64.deb
+      5b92cab9be950a905b3ec2a8b150046b7de501bf9de6996bec89f682e455aeaa  pg-exporter_1.7.0-1_ppc64le.deb
+      b1d6554786390e42408f0ee838c50aaf1f122c5160d39ba34fc2850573407bf5  pg_exporter-1.7.0.darwin-amd64.tar.gz
+      6a1c26ea94ee39928b64fd329b39667e64a5edaa354bba5aa72f878362122223  pg_exporter-1.7.0.darwin-arm64.tar.gz
+      0d87c0a739e3ea820276568b678672ebf81c9ed34bec5044d1ba20ea5d0860ff  pg_exporter-1.7.0.linux-amd64.tar.gz
+      57b62612cb75340b6a2ba2790ae50682b63635494129858724631588eff5975d  pg_exporter-1.7.0.linux-arm64.tar.gz
+      c9da0da9e6637d028e9576148a3fcbf404c6a5e11d4d9b7ec7ed07774dfad3bd  pg_exporter-1.7.0.linux-ppc64le.tar.gz
+      60d1c919e1d1221aa8f8491fd4e5938656213614b26b43fafb9381c9bcc5cdf1  pg_exporter-1.7.0.windows-amd64.tar.gz

@@ -28,7 +28,7 @@ PG Exporter 将 SQL 和指标定义放在 YAML 中，由 Go 运行时加载定�
 
 ## 工具链 {#toolchain}
 
-v1.6.1 标签声明 Go **1.27.4**。按所构建版本的要求选择工具链。构建稳定标签：
+v1.7.0 标签声明 Go **1.27.4**。按所构建版本的要求选择工具链。构建稳定标签：
 
 ```bash
 git clone --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git

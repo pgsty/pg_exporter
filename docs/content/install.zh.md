@@ -35,7 +35,7 @@ RPM 用 `sudo dnf install ./<package>.rpm` 安装，DEB 用 `sudo apt install ./
 
 | 安装来源 | 服务单元或程序 | 配置 |
 |:---|:---|:---|
-| GitHub RPM / DEB（`1.6.1-1`） | RPM 为 `/usr/lib/systemd/system/pg_exporter.service`<br>DEB 为 `/lib/systemd/system/pg_exporter.service` | 两份配置文件均为 `0700 prometheus:prometheus`。 |
+| GitHub RPM / DEB（`1.7.0-1`） | RPM 为 `/usr/lib/systemd/system/pg_exporter.service`<br>DEB 为 `/lib/systemd/system/pg_exporter.service` | 两份配置文件均为 `0700 prometheus:prometheus`。 |
 | `pigsty-infra` RPM / DEB（`1.6.1-1PGSTY`） | 两者均为 `/usr/lib/systemd/system/pg_exporter.service` | 两份文件的权限均为 `0640`。YAML 属于 `root:prometheus`，环境文件属于 `root:root`。 |
 | 发布压缩包 | 根目录下的 `pg_exporter`（Windows 为 `pg_exporter.exe`） | 根目录含 `pg_exporter.yml` 和 `LICENSE`，另附 `package/pg_exporter.default` 和 `package/pg_exporter.service` 两个模板。 |
 | 容器镜像 | `/bin/pg_exporter`，默认以 root 运行 | 自定义采集器可只读挂载到 `/etc/pg_exporter.yml`。通过容器环境变量传入运行设置。 |
@@ -104,7 +104,7 @@ docker run --rm pgsty/pg_exporter:{{< param version >}} --version
 
 ## 从源码构建 {#build-from-source}
 
-检出发布标签，使用其 `go.mod` 声明的 Go 版本（v1.6.1 要求 Go 1.27.4 或更高版本）：
+检出发布标签，使用其 `go.mod` 声明的 Go 版本（v1.7.0 要求 Go 1.27.4 或更高版本）：
 
 ```bash
 git clone --depth 1 --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git pg_exporter-src
@@ -119,13 +119,13 @@ sudo install -m 0644 pg_exporter.yml /etc/pg_exporter.yml
 
 ## 兼容性 {#compatibility}
 
-PostgreSQL 10 及更高版本使用默认配置，其中包含 PostgreSQL 19 专用分支。使用 PostgreSQL 9.1–9.6 时，请另行下载 [v1.6.1 源码标签中的 legacy YAML](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml)，与二进制配套使用：
+PostgreSQL 10 及更高版本使用默认配置，其中包含 PostgreSQL 19 专用分支。使用 PostgreSQL 9.1–9.6 时，请另行下载 [v1.7.0 源码标签中的 legacy YAML](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml)，与二进制配套使用：
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.6.1/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
+curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.7.0/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
 
-v1.2.0 至 v1.6.0 源码标签中的 legacy 表大小查询在 PostgreSQL 9.1 上遇到没有 TOAST 存储的表时，可能报 `could not open relation with OID 0`，导致该采集器的 `pg_table_size_*` 样本整组缺失。上述 v1.6.1 配置已包含修复，[`main` 分支上的 `legacy/pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml) 另包含 v1.7.0（待发布）的 OID 消歧与 PgBouncer 1.26+ 登录统计分支。二进制压缩包和 RPM／DEB 只附带面向 PostgreSQL 10+ 的默认配置。
+v1.2.0 至 v1.6.0 源码标签中的 legacy 表大小查询在 PostgreSQL 9.1 上遇到没有 TOAST 存储的表时，可能报 `could not open relation with OID 0`，导致该采集器的 `pg_table_size_*` 样本整组缺失。v1.6.1 已修复该问题，v1.7.0 的 `legacy/pg_exporter.yml` 进一步包含 OID 消歧、系统统计视图权限重写与 PgBouncer 1.26+ 登录统计分支。二进制压缩包和 RPM／DEB 只附带面向 PostgreSQL 10+ 的默认配置。
 
 内置 PgBouncer 采集器要求 1.8 或更高版本。版本选择、体系结构与采集器前置条件见[兼容性](/zh/compatibility/)。

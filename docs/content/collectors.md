@@ -7,13 +7,13 @@ icon: fa-solid fa-table-list
 categories: [Reference]
 ---
 
-PG Exporter v{{< param version >}} ships **58 YAML files** (57 collector files and one schema reference) under [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config). They are merged in filename order into the default [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/pg_exporter.yml) by `make conf`.
+PG Exporter v{{< param version >}} ships **58 YAML files** (57 collector files and one schema reference) under [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config). They are merged in filename order into the default [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/pg_exporter.yml) by `make conf`.
 
 The filename prefix is an ordering convention, not a metric name. A file can define multiple version- or role-specific branches with the same public metric namespace. On the first scrape, PG Exporter evaluates server facts and selects eligible branches; [`GET /explain`](/api/#get-explain) shows that plan for the connected target.
 
-Across version branches, v1.6.1 defines **59 collector namespaces and 460 distinct metric names** before histogram expansion. This count includes disabled collectors and two `HISTOGRAM` definitions. The number of series in a scrape depends on the selected branches, rows, labels, and histogram buckets.
+Across version branches, v1.7.0 defines **97 branches, 59 collector namespaces, and 462 distinct metric names** before histogram expansion. This count includes disabled collectors and two `HISTOGRAM` definitions. The number of series in a scrape depends on the selected branches, rows, labels, and histogram buckets.
 
-**In v1.7.0 (unreleased)**, the bundled configuration grows to **97 branches and 462 distinct metric names**: PgBouncer 1.26+ exposes the counter `pgbouncer_stat_total_client_login_count` for successful logins and the gauge `pgbouncer_stat_avg_client_login_count` for logins per second over the last statistics period, both labeled by `datname`. Update the collector YAML and reload it; for custom configurations, merge both the new `pgbouncer_stat_126` branch and the `max_version: 12600` limit on `pgbouncer_stat_124`. In addition, `pg_table`, `pg_index`, and `pg_seq` read through PostgreSQL statistics views so restricted catalog ACLs on `pg_index` and `pg_sequence` do not drop relation metrics. [PgBouncer login statistics](/design/target-state-contracts/#pgbouncer-login-stats) · [Precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/#decisions)
+Since v1.7.0, PgBouncer 1.26+ exposes the counter `pgbouncer_stat_total_client_login_count` for successful logins and the gauge `pgbouncer_stat_avg_client_login_count` for logins per second over the last statistics period, both labeled by `datname` (up from 96 branches and 460 distinct metric names in v1.6.1). Update the collector YAML and reload it; for custom configurations, merge both the new `pgbouncer_stat_126` branch and the `max_version: 12600` limit on `pgbouncer_stat_124`. In addition, `pg_table`, `pg_index`, and `pg_seq` read through PostgreSQL statistics views so restricted catalog ACLs on `pg_index` and `pg_sequence` do not drop relation metrics. [PgBouncer login statistics](/design/target-state-contracts/#pgbouncer-login-stats) · [Precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/#decisions)
 
 Before upgrading PostgreSQL or replacing the collector configuration, review the [metric compatibility and migration tables](/compatibility/#metric-compatibility). They distinguish v1.5.0 label/state corrections, PG19 additions and semantic changes, and metrics removed at earlier PostgreSQL version boundaries, with checks for missing-series alerts.
 
@@ -28,7 +28,7 @@ curl -fsS http://127.0.0.1:9630/metrics |
   grep -E '^(# (HELP|TYPE) )?pg_db_xact_commit[ {]'
 ```
 
-The v1.6.1 `pg_db` collector reads `pg_stat_database.xact_commit` and labels each database’s cumulative count with `datname`. Pigsty adds the `ins` target label at scrape time so the dashboard can select an instance. [v1.6.1 collector definition](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0610-pg_db.yml#L4-L27)
+The v1.7.0 `pg_db` collector reads `pg_stat_database.xact_commit` and labels each database’s cumulative count with `datname`. Pigsty adds the `ins` target label at scrape time so the dashboard can select an instance. [v1.7.0 collector definition](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0610-pg_db.yml#L4-L27)
 
 ## Numbering Map {#numbering-map}
 
@@ -51,64 +51,64 @@ The v1.6.1 `pg_db` collector reads `pg_stat_database.xact_commit` and labels eac
 
 | File | Namespace | Scope and requirement |
 |:---|:---|:---|
-| [`0000-doc.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0000-doc.yml) | config reference | YAML schema and collector authoring guide; no executable collector |
-| [`0110-pg.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0110-pg.yml) | `pg` | Basic server information, with primary and replica branches |
-| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0120-pg_meta.yml) | `pg_meta` | Cluster metadata. On PG13+ the `primary_conninfo` label contains the upstream connection setting. See [credential handling](/security/#protect-configuration-files). |
-| [`0130-pg_setting.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0130-pg_setting.yml) | `pg_setting` | Shared settings and capacity limits |
-| [`0210-pg_repl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0210-pg_repl.yml) | `pg_repl` | Replication sender statistics |
-| [`0220-pg_sync_standby.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0220-pg_sync_standby.yml) | `pg_sync_standby` | Synchronous standby status |
-| [`0230-pg_downstream.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0230-pg_downstream.yml) | `pg_downstream` | Downstream replication client counts |
-| [`0240-pg_slot.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0240-pg_slot.yml) | `pg_slot` | Replication slots; standby-aware on PG16+, PG19 invalidation reason support |
-| [`0250-pg_recv.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0250-pg_recv.yml) | `pg_recv` | Replica WAL receiver; PG19 `connecting` status support |
-| [`0260-pg_sub.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0260-pg_sub.yml) | `pg_sub` | Subscription statistics; PG19 sync-error and conflict counters |
-| [`0270-pg_origin.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0270-pg_origin.yml) | `pg_origin` | Replication origins; disabled by default, may need extra privileges |
-| [`0300-pg_io.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0300-pg_io.yml) | `pg_io` | `pg_stat_io` on PG16+, with a PG18+ branch |
-| [`0310-pg_size.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0310-pg_size.yml) | `pg_size` | Database, WAL, and log sizes |
-| [`0320-pg_archiver.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0320-pg_archiver.yml) | `pg_archiver` | Archiver process statistics |
-| [`0330-pg_bgwriter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0330-pg_bgwriter.yml) | `pg_bgwriter` | Background writer statistics, with a PG17+ branch |
-| [`0331-pg_checkpointer.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0331-pg_checkpointer.yml) | `pg_checkpointer` | Checkpointer statistics; PG18+ completion and SLRU counters |
-| [`0340-pg_ssl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0340-pg_ssl.yml) | `pg_ssl` | SSL client connection counts |
-| [`0350-pg_checkpoint.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0350-pg_checkpoint.yml) | `pg_checkpoint` | Checkpoint control information |
-| [`0355-pg_timeline.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0355-pg_timeline.yml) | `pg_timeline` | Current timeline ID on primary or replica |
-| [`0360-pg_recovery.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0360-pg_recovery.yml) | `pg_recovery`, `pg_recovery_prefetch` | Replica recovery and recovery-prefetch statistics |
-| [`0370-pg_recovery_state.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0370-pg_recovery_state.yml) | `pg_recovery_state` | PG19 replica recovery state from `pg_stat_recovery` |
-| [`0380-pg_slru.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0380-pg_slru.yml) | `pg_slru` | SLRU cache statistics on PG13+ |
-| [`0390-pg_shmem.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0390-pg_shmem.yml) | `pg_shmem` | PG13+ shared memory allocations. Disabled by default. Requires schema `monitor` and permission to call the helper function `monitor.pg_shmem()`. |
-| [`0400-pg_wal.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0400-pg_wal.yml) | `pg_wal` | WAL statistics on PG14+; PG19 adds full-page-image byte counters |
-| [`0410-pg_activity.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0410-pg_activity.yml) | `pg_activity` | Backend counts by database and state |
-| [`0420-pg_wait.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0420-pg_wait.yml) | `pg_wait` | Backend waits by wait-event type |
-| [`0430-pg_backend.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0430-pg_backend.yml) | `pg_backend` | Backend counts grouped by `backend_type` |
-| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0440-pg_xact.yml) | `pg_xact` | Transaction snapshot boundaries and active transaction count |
-| [`0450-pg_xact_age.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0450-pg_xact_age.yml) | `pg_xact_age` | PG10+ per-database open and idle-in-transaction age snapshot histograms |
-| [`0460-pg_lock.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0460-pg_lock.yml) | `pg_lock` | Lock distribution by database and mode |
-| [`0470-pg_lock_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0470-pg_lock_stat.yml) | `pg_lock_stat` | PG19 cluster-wide lock wait and fast-path overflow counters |
-| [`0480-pg_query.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0480-pg_query.yml) | `pg_query` | Query statistics; requires `extension:pg_stat_statements` |
-| [`0510-pg_vacuuming.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0510-pg_vacuuming.yml) | `pg_vacuuming` | Primary-only VACUUM progress; PG18+ includes `delay_time` |
-| [`0520-pg_indexing.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0520-pg_indexing.yml) | `pg_indexing` | Primary-only `CREATE INDEX` progress |
-| [`0530-pg_clustering.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0530-pg_clustering.yml) | `pg_clustering` | Primary-only `CLUSTER` and `VACUUM FULL` progress |
-| [`0540-pg_backup.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0540-pg_backup.yml) | `pg_backup` | Base backup progress on PG13+ |
-| [`0610-pg_db.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0610-pg_db.yml) | `pg_db` | Per-database statistics; PG18+ parallel-worker counters |
-| [`0620-pg_db_confl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0620-pg_db_confl.yml) | `pg_db_confl` | Replica database conflict counters |
-| [`0640-pg_pubrel.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0640-pg_pubrel.yml) | `pg_pubrel` | Table entries per publication and database, emitted for nonempty table sets |
-| [`0650-pg_subrel.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0650-pg_subrel.yml) | `pg_subrel` | Subscription relation counts grouped by state |
-| [`0660-pg_vacuum_score.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0660-pg_vacuum_score.yml) | `pg_vacuum_score` | PG19 primary-only autovacuum score summary from `pg_stat_autovacuum_scores` |
-| [`0700-pg_table.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0700-pg_table.yml) | `pg_table` | Per-table statistics. PG16+ adds new-page update counts and PG18+ adds cumulative vacuum and analyze times. |
-| [`0710-pg_index.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0710-pg_index.yml) | `pg_index` | Per-index statistics |
-| [`0720-pg_func.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0720-pg_func.yml) | `pg_func` | Function execution statistics |
-| [`0730-pg_seq.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0730-pg_seq.yml) | `pg_seq` | Sequence metrics |
-| [`0740-pg_relkind.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0740-pg_relkind.yml) | `pg_relkind` | Relation counts by kind |
-| [`0750-pg_defpart.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0750-pg_defpart.yml) | `pg_defpart` | Up to 64 default partitions per database, ordered by the row estimate in `pg_class.reltuples` |
-| [`0810-pg_table_size.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0810-pg_table_size.yml) | `pg_table_size` | Per-table sizes; can be slow on large schemas |
-| [`0820-pg_table_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0820-pg_table_bloat.yml) | `pg_table_bloat` | Disabled by default; requires auxiliary view `pg_table_bloat` |
-| [`0830-pg_index_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0830-pg_index_bloat.yml) | `pg_index_bloat` | Disabled by default; requires auxiliary view `pg_index_bloat` |
-| [`0910-pgbouncer_list.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0910-pgbouncer_list.yml) | `pgbouncer_list` | PgBouncer list metrics from the admin database |
-| [`0920-pgbouncer_database.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0920-pgbouncer_database.yml) | `pgbouncer_database` | PgBouncer database metrics with version-specific branches |
-| [`0930-pgbouncer_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0930-pgbouncer_stat.yml) | `pgbouncer_stat` | PgBouncer per-database statistics with version-specific branches |
-| [`0940-pgbouncer_pool.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/0940-pgbouncer_pool.yml) | `pgbouncer_pool` | PgBouncer pool metrics with version-specific branches |
-| [`1000-pg_wait_event.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/1000-pg_wait_event.yml) | `pg_wait_event`, `pg_wait_event_1s` | Wait sampling; requires `extension:pg_wait_sampling` |
-| [`1800-pg_tsdb_hypertable.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/1800-pg_tsdb_hypertable.yml) | `pg_tsdb_hypertable` | Disabled by default; requires TimescaleDB and its information schema |
-| [`1900-pg_citus.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/1900-pg_citus.yml) | `pg_citus_node` | Citus worker/coordinator inventory; requires `extension:citus` |
-| [`2000-pg_heartbeat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/config/2000-pg_heartbeat.yml) | `pg_heartbeat` | Disabled by default; requires `monitor.heartbeat` in the `postgres` database |
+| [`0000-doc.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0000-doc.yml) | config reference | YAML schema and collector authoring guide; no executable collector |
+| [`0110-pg.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0110-pg.yml) | `pg` | Basic server information, with primary and replica branches |
+| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0120-pg_meta.yml) | `pg_meta` | Cluster metadata. On PG13+ the `primary_conninfo` label contains the upstream connection setting. See [credential handling](/security/#protect-configuration-files). |
+| [`0130-pg_setting.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0130-pg_setting.yml) | `pg_setting` | Shared settings and capacity limits |
+| [`0210-pg_repl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0210-pg_repl.yml) | `pg_repl` | Replication sender statistics |
+| [`0220-pg_sync_standby.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0220-pg_sync_standby.yml) | `pg_sync_standby` | Synchronous standby status |
+| [`0230-pg_downstream.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0230-pg_downstream.yml) | `pg_downstream` | Downstream replication client counts |
+| [`0240-pg_slot.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0240-pg_slot.yml) | `pg_slot` | Replication slots; standby-aware on PG16+, PG19 invalidation reason support |
+| [`0250-pg_recv.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0250-pg_recv.yml) | `pg_recv` | Replica WAL receiver; PG19 `connecting` status support |
+| [`0260-pg_sub.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0260-pg_sub.yml) | `pg_sub` | Subscription statistics; PG19 sync-error and conflict counters |
+| [`0270-pg_origin.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0270-pg_origin.yml) | `pg_origin` | Replication origins; disabled by default, may need extra privileges |
+| [`0300-pg_io.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0300-pg_io.yml) | `pg_io` | `pg_stat_io` on PG16+, with a PG18+ branch |
+| [`0310-pg_size.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0310-pg_size.yml) | `pg_size` | Database, WAL, and log sizes |
+| [`0320-pg_archiver.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0320-pg_archiver.yml) | `pg_archiver` | Archiver process statistics |
+| [`0330-pg_bgwriter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0330-pg_bgwriter.yml) | `pg_bgwriter` | Background writer statistics, with a PG17+ branch |
+| [`0331-pg_checkpointer.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0331-pg_checkpointer.yml) | `pg_checkpointer` | Checkpointer statistics; PG18+ completion and SLRU counters |
+| [`0340-pg_ssl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0340-pg_ssl.yml) | `pg_ssl` | SSL client connection counts |
+| [`0350-pg_checkpoint.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0350-pg_checkpoint.yml) | `pg_checkpoint` | Checkpoint control information |
+| [`0355-pg_timeline.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0355-pg_timeline.yml) | `pg_timeline` | Current timeline ID on primary or replica |
+| [`0360-pg_recovery.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0360-pg_recovery.yml) | `pg_recovery`, `pg_recovery_prefetch` | Replica recovery and recovery-prefetch statistics |
+| [`0370-pg_recovery_state.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0370-pg_recovery_state.yml) | `pg_recovery_state` | PG19 replica recovery state from `pg_stat_recovery` |
+| [`0380-pg_slru.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0380-pg_slru.yml) | `pg_slru` | SLRU cache statistics on PG13+ |
+| [`0390-pg_shmem.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0390-pg_shmem.yml) | `pg_shmem` | PG13+ shared memory allocations. Disabled by default. Requires schema `monitor` and permission to call the helper function `monitor.pg_shmem()`. |
+| [`0400-pg_wal.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0400-pg_wal.yml) | `pg_wal` | WAL statistics on PG14+; PG19 adds full-page-image byte counters |
+| [`0410-pg_activity.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0410-pg_activity.yml) | `pg_activity` | Backend counts by database and state |
+| [`0420-pg_wait.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0420-pg_wait.yml) | `pg_wait` | Backend waits by wait-event type |
+| [`0430-pg_backend.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0430-pg_backend.yml) | `pg_backend` | Backend counts grouped by `backend_type` |
+| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0440-pg_xact.yml) | `pg_xact` | Transaction snapshot boundaries and active transaction count |
+| [`0450-pg_xact_age.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0450-pg_xact_age.yml) | `pg_xact_age` | PG10+ per-database open and idle-in-transaction age snapshot histograms |
+| [`0460-pg_lock.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0460-pg_lock.yml) | `pg_lock` | Lock distribution by database and mode |
+| [`0470-pg_lock_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0470-pg_lock_stat.yml) | `pg_lock_stat` | PG19 cluster-wide lock wait and fast-path overflow counters |
+| [`0480-pg_query.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0480-pg_query.yml) | `pg_query` | Query statistics; requires `extension:pg_stat_statements` |
+| [`0510-pg_vacuuming.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0510-pg_vacuuming.yml) | `pg_vacuuming` | Primary-only VACUUM progress; PG18+ includes `delay_time` |
+| [`0520-pg_indexing.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0520-pg_indexing.yml) | `pg_indexing` | Primary-only `CREATE INDEX` progress |
+| [`0530-pg_clustering.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0530-pg_clustering.yml) | `pg_clustering` | Primary-only `CLUSTER` and `VACUUM FULL` progress |
+| [`0540-pg_backup.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0540-pg_backup.yml) | `pg_backup` | Base backup progress on PG13+ |
+| [`0610-pg_db.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0610-pg_db.yml) | `pg_db` | Per-database statistics; PG18+ parallel-worker counters |
+| [`0620-pg_db_confl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0620-pg_db_confl.yml) | `pg_db_confl` | Replica database conflict counters |
+| [`0640-pg_pubrel.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0640-pg_pubrel.yml) | `pg_pubrel` | Table entries per publication and database, emitted for nonempty table sets |
+| [`0650-pg_subrel.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0650-pg_subrel.yml) | `pg_subrel` | Subscription relation counts grouped by state |
+| [`0660-pg_vacuum_score.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0660-pg_vacuum_score.yml) | `pg_vacuum_score` | PG19 primary-only autovacuum score summary from `pg_stat_autovacuum_scores` |
+| [`0700-pg_table.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0700-pg_table.yml) | `pg_table` | Per-table statistics. PG16+ adds new-page update counts and PG18+ adds cumulative vacuum and analyze times. |
+| [`0710-pg_index.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0710-pg_index.yml) | `pg_index` | Per-index statistics |
+| [`0720-pg_func.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0720-pg_func.yml) | `pg_func` | Function execution statistics |
+| [`0730-pg_seq.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0730-pg_seq.yml) | `pg_seq` | Sequence metrics |
+| [`0740-pg_relkind.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0740-pg_relkind.yml) | `pg_relkind` | Relation counts by kind |
+| [`0750-pg_defpart.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0750-pg_defpart.yml) | `pg_defpart` | Up to 64 default partitions per database, ordered by the row estimate in `pg_class.reltuples` |
+| [`0810-pg_table_size.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0810-pg_table_size.yml) | `pg_table_size` | Per-table sizes; can be slow on large schemas |
+| [`0820-pg_table_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0820-pg_table_bloat.yml) | `pg_table_bloat` | Disabled by default; requires auxiliary view `pg_table_bloat` |
+| [`0830-pg_index_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0830-pg_index_bloat.yml) | `pg_index_bloat` | Disabled by default; requires auxiliary view `pg_index_bloat` |
+| [`0910-pgbouncer_list.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0910-pgbouncer_list.yml) | `pgbouncer_list` | PgBouncer list metrics from the admin database |
+| [`0920-pgbouncer_database.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0920-pgbouncer_database.yml) | `pgbouncer_database` | PgBouncer database metrics with version-specific branches |
+| [`0930-pgbouncer_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0930-pgbouncer_stat.yml) | `pgbouncer_stat` | PgBouncer per-database statistics with version-specific branches |
+| [`0940-pgbouncer_pool.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0940-pgbouncer_pool.yml) | `pgbouncer_pool` | PgBouncer pool metrics with version-specific branches |
+| [`1000-pg_wait_event.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/1000-pg_wait_event.yml) | `pg_wait_event`, `pg_wait_event_1s` | Wait sampling; requires `extension:pg_wait_sampling` |
+| [`1800-pg_tsdb_hypertable.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/1800-pg_tsdb_hypertable.yml) | `pg_tsdb_hypertable` | Disabled by default; requires TimescaleDB and its information schema |
+| [`1900-pg_citus.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/1900-pg_citus.yml) | `pg_citus_node` | Citus worker/coordinator inventory; requires `extension:citus` |
+| [`2000-pg_heartbeat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/2000-pg_heartbeat.yml) | `pg_heartbeat` | Disabled by default; requires `monitor.heartbeat` in the `postgres` database |
 {.full-width .wide .expand}
 
 > [!NOTE]
@@ -167,7 +167,7 @@ The v1.5.0 configuration corrects subscription identity and receiver states. Rev
 
 Per-relation and per-query collectors are the main cardinality drivers. Review these before enabling them on a large estate:
 
-- Per database, `pg_table` selects up to 256 relations by `relpages`, `pg_index` up to 512 indexes by `idx_tup_read`, and `pg_func` up to 128 schema-qualified function names by total time. Overloaded functions with the same name are grouped. `pg_seq` returns up to 128 sequences: in v1.6.1 the query specifies no ordering, while **in v1.7.0 (unreleased)** `pg_table`, `pg_index`, and `pg_seq` break ties by ascending OID (`pg_seq` excludes other sessions' temporary schemas and reports `NaN` for `pg_seq_last_value` while keeping I/O counters when the role lacks `USAGE` or `SELECT` on a sequence).
+- Per database, `pg_table` selects up to 256 relations by `relpages`, `pg_index` up to 512 indexes by `idx_tup_read`, and `pg_func` up to 128 schema-qualified function names by total time. Overloaded functions with the same name are grouped. `pg_seq` returns up to 128 sequences: since v1.7.0, `pg_table`, `pg_index`, and `pg_seq` break ties by ascending OID (`pg_seq` excludes other sessions' temporary schemas and reports `NaN` for `pg_seq_last_value` while keeping I/O counters when the role lacks `USAGE` or `SELECT` on a sequence).
 - `pg_query` filters `pg_stat_statements` to `userid != 10` and `calls > 4`, then groups by database and query ID and returns the 128 groups with the most calls, or all groups if fewer qualify.
 - `pg_table_size` returns up to 256 ordinary tables per database by total size. The optional table and index bloat queries each return up to 64 rows, ordered by the total size in bytes of the table or index, largest first. The row limits bound the output, while calculating and sorting the candidates can still be expensive.
 - Wait-event sampling uses an extension and can emit dimensions that vary with workload.

@@ -31,7 +31,7 @@ sudo install -m 0644 "pg_exporter-${VERSION}/pg_exporter.yml" /etc/pg_exporter.y
 pg_exporter --version
 ```
 
-校验成功时会显示 `OK`。以 v1.6.1 为例，Linux amd64 版本会输出 `pg_exporter v1.6.1 (built with go1.27.4 on linux/amd64)`。
+校验成功时会显示 `OK`。以 v1.7.0 为例，Linux amd64 版本会输出 `pg_exporter v1.7.0 (built with go1.27.4 on linux/amd64)`。
 
 ## 创建监控用户 {#create-monitoring-user}
 
