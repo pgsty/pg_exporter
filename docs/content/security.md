@@ -29,12 +29,12 @@ For PostgreSQL 10+, start with a login that inherits the built-in `pg_monitor` r
 CREATE ROLE monitor
   WITH LOGIN
        PASSWORD 'replace-this-secret'
-       CONNECTION LIMIT 5;
+       CONNECTION LIMIT 10;
 
 GRANT pg_monitor TO monitor;
 ```
 
-On PostgreSQL 10–13, the default v1.6.1 subscription collector also needs this column grant in the exporter’s **main connection database**, not merely in the databases owning subscriptions:
+On PostgreSQL 10–13, the bundled subscription collector (since v1.5.0) also needs this column grant in the exporter’s **main connection database**, not merely in the databases owning subscriptions:
 
 ```sql
 GRANT SELECT (oid) ON pg_catalog.pg_subscription TO monitor;
@@ -42,9 +42,9 @@ GRANT SELECT (oid) ON pg_catalog.pg_subscription TO monitor;
 
 It does not expose `subconninfo`. PostgreSQL 14+ needs no extra grant under the standard catalog ACLs. See [subscription identity and receiver states](/collectors/#subscription-identity-and-receiver-states) for the upgrade contract.
 
-Grant `CONNECT` on each monitored database if your cluster has revoked it from `PUBLIC`. Grant access to optional views, functions, and schemas as needed; the exporter does not require a superuser.
+Grant `CONNECT` on each monitored database if your cluster has revoked it from `PUBLIC`. Grant access to optional views, functions, and schemas as needed; the exporter does not require a superuser. **In v1.7.0 (unreleased)**, `pg_table`, `pg_index`, and `pg_seq` query PostgreSQL statistics views rather than `pg_index` or `pg_sequence` directly, and sequences without `USAGE` or `SELECT` privilege report `pg_seq_last_value` as `NaN` while retaining I/O counters.
 
-Size the connection limit for the selected databases. The main target pool allows up to three connections, and each additional discovered database allows one. A limit of five suits a small target; increase it when monitoring more databases or sharing the role between exporters.
+Size the connection limit for the selected databases. The main target pool allows up to three connections, and each additional discovered database allows one. In v1.6.x, five connections fit a small target; **in v1.7.0 (unreleased)**, up to four discovered databases collect concurrently (up to seven active sessions per exporter), so allow at least seven connections when three or more databases are discovered, and increase it when monitoring larger estates or sharing the role between exporters.
 
 For PgBouncer, add the monitoring account to `stats_users` and connect to the `pgbouncer` admin database. The bundled collectors use `SHOW` commands and do not need `admin_users` privileges.
 
@@ -131,7 +131,7 @@ basic_auth_users:
 pg_exporter --web.config.file=/etc/pg_exporter/web.yml
 ```
 
-Generate a bcrypt hash without placing the cleartext password in the file, for example with `htpasswd -nBC 10 prometheus`. See the authoritative [exporter-toolkit web configuration](https://github.com/prometheus/exporter-toolkit/blob/v0.20.0/docs/web-configuration.md) for mTLS, headers, and rate limiting.
+Generate a bcrypt hash without placing the cleartext password in the file, for example with `htpasswd -nBC 10 prometheus`. See the authoritative [exporter-toolkit web configuration](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md) for mTLS, headers, and rate limiting (**in v1.7.0 (unreleased)**, `rate_limit` edits apply on the next HTTP request).
 
 With Basic Auth enabled, configure the Prometheus scrape job accordingly:
 
@@ -171,4 +171,4 @@ See [Production Deployment](/deploy/) for service examples and [Troubleshooting]
 
 ## Toolchain security updates {#toolchain-security-updates}
 
-v1.6.1 uses Go 1.27.4 and refreshed modules, including `x/net` 0.62.0. It retains the security fixes documented for v1.5.0. The [release security notes](/release/v1.5.0/#security-updates) list the fixed CVEs and distinguish static symbol/package matches from unimported module advisories. Upgrade the rebuilt binary as well as its collector configuration; updating the host compiler alone does not repair an existing binary.
+v1.6.1 uses Go 1.27.4 and refreshed modules, including `x/net` 0.62.0; **v1.7.0 (unreleased)** builds with Go 1.27.4 and updates `x/net` to 0.63.0, `x/crypto` to 0.59.0, `exporter-toolkit` to 0.21.0, and `prometheus/common` to 0.74.0. Both retain the security fixes documented for v1.5.0. The [release security notes](/release/v1.5.0/#security-updates) list the fixed CVEs and distinguish static symbol/package matches from unimported module advisories. Upgrade the rebuilt binary as well as its collector configuration; updating the host compiler alone does not repair an existing binary.

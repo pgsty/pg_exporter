@@ -1,15 +1,21 @@
 ---
 title: "Where a PostgreSQL Pipeline can shorten a scrape"
+linkTitle: "Restricted Pipeline"
 date: "2026-12-05T00:00:00+08:00"
-lastmod: "2026-12-05T00:00:00+08:00"
+lastmod: "2026-12-06T00:00:00+08:00"
+authors: [Vonng]
 description: "Protocol boundaries, connection budgets and measured latency for a restricted collector pipeline."
+summary: "Archived experiment: measures bounded extended-protocol pipelining while retaining serial per-collector execution and Go lib/pq on main."
 categories: [design]
-tags: [PostgreSQL, PgBouncer]
+tags: [Design, PostgreSQL, PgBouncer]
 ---
 
-**Decision and last verification, 5 December 2026. Status: archived experiment.** The exporter retains serial collection and the Go lib/pq driver. This record preserves the protocol findings from `exp/perf-study@5e5ab4c` and the local pgx v5.13.0 comparison with `cd85e6e`. Delivery covers the design record on local main. The pipeline prototype reached local tests only. Tagging, packaging, deployment and production verification did not take place. [Accepted driver decision](/design/driver-compatibility/)
+> **Status:** Archived experiment (not adopted on `main`).<br>
+> **Decision / Last verification:** 2026-12-05.<br>
+> **Scope:** Extended-protocol pipeline study (`60253bf:research/pgx` and an unmerged `pgx` v5.13.0 prototype branch) compared against `main` (`cd85e6e`) with Go 1.27.4.<br>
+> **Delivery:** Design record merged on `main`; wire fixture archived in commit `60253bf` (`research/pgx`). No pipeline code was merged into the exporter binary, tagged, packaged, or deployed. [Accepted driver decision](/design/driver-compatibility/)
 
-## One failed query and one lost connection have different scopes
+## One failed query and one lost connection have different scopes {#error-and-disconnect-scope}
 
 The subsequent Go lib/pq study tests the same collector boundaries with the retained driver, including separate simple Query messages and a fixed precheck. [Batching collectors with Go lib/pq](/design/libpq-batching/)
 
@@ -27,13 +33,13 @@ On both servers the corrected window returned 11, `22012`, 22, `23505`, `42P01`,
 
 In the reference branch, `runPipelineBatch` calls `commitResult` while processing the business ResultReader, discards a SQL error from the commit step and can emit before accounting for a transport abort there. On PG18 an exporter scrape emitted the row from the failed deferred insert. A relay forwarded COMMIT for a nonfatal collector, then withheld its idle ReadyForQuery and closed the socket. The reference exposed value 74831 and `pg_up 1`, dropped the later sample and recovered on the next scrape. A fatal window with the same cut returned `pg_up 0` when the tail failed. A locally valid DataRow or COMMIT tag alone cannot settle the cache entry.
 
-## Serial barriers
+## Serial barriers {#serial-barriers}
 
 * **Fatal and cancellation.** Serial collection runs fatal collectors in priority order and stops at the first failure. With a failing first fatal and `nextval` in a later fatal, the baseline left the test sequence untouched. The reference advanced it, although both scrapes showed `pg_up 0` and HTTP health stayed 200. With a 160 ms request budget, a started bounded 400 ms collector finished under its own deadline. The baseline left the next collector untouched. The reference executed its pre-sent neighbor. Both HTTP requests returned 503. The reference's existing live test also confirmed that an unbounded query responds to request cancellation. A window may complete work already sent. Preserving the exact per-collector cancellation contract requires serial admission for those queries, or a separate explicit contract allowing the whole window to start.
 * **Custom SQL and predicates.** For `SELECT 41 AS v; SELECT 42 AS v`, the baseline collector emitted 41. The reference's late simple-query fallback emitted 42. With a true predicate, or with an unbounded timeout, its serial ExecParams rejected the same SQL and emitted neither value. A false predicate suppressed the collector. A quoted semicolon worked in both implementations. Keep opaque custom SQL, multi-statement text, predicates (including their TTL), and unbounded work on their original serial path in plan order. A syntax-error retry or splitting on `;` cannot establish equivalence. Keep scalar, label, histogram and error decoding identical through the public Go Collector as well as the scrape path.
 * **Deadlines and cache.** `statement_timeout` covers a server command. Acquisition, reading large results, decoding, committing, and slow or lost transport also consume time. A bounded scheduler needs an independent transport deadline, cancellation before acquisition/submission, a cap on rows/bytes as well as queries, and shutdown tied to the owning exporter. Charge TTLs and query statistics at the existing scrape clock. Serve valid cached results through their usual path. The performance branch also changes caching, parallelism, precheck and encoding. This experiment isolates the wire change.
 
-## Which health signal moved
+## Which health signal moved {#health-signal}
 
 The baseline runs a serial scrape per server and probes the primary target independently every second. `/up` reads the probe snapshot. Prometheus `pg_up` describes the primary scrape. Failed precheck or fatal collection sets it to zero. An individual nonfatal SQL failure after successful precheck/fatal collection can coexist with one. An interrupted scrape preserves the last established reachability. HTTP 200 on a returned metrics payload can contain `pg_up 0`. [Target health](/design/target-state-contracts/) · [Scrape lifetime](/design/scrape-lifetime/)
 
@@ -48,7 +54,7 @@ With four real bounded sleeps and discovery disabled, the reference occupied two
 
 Releasing the leases restored both signals. Sharing the pool also shares its limits with any background refresh. Leave one slot available for the main target's probe across **all** consumers. Discovered databases have one slot and no independent HTTP probe. The restricted timeout/cleanup test also passed through PgBouncer session and transaction business aliases. An explicit transaction keeps the backend until the idle boundary. Admin uses serial simple SHOW on its own pool. The admin trace and health remain independent of upstream PostgreSQL availability.
 
-## Cost of a round trip
+## Cost of a round trip {#round-trip-cost}
 
 Go 1.27.4, PostgreSQL 18.7, one monitoring login and one active collection connection, with a pool limit of three in every arm. The workload returned the same 24 integer samples in the same order. One case expired all 24 entries (TTL zero). The other expired four and served 20 real cached samples (TTL 60 s). A warm-up scrape filled each cache. The serial arms used database/sql and simple Query. Both window arms used the same stdlib pool, unnamed extended queries, transactions, three Syncs per collector and a single Flush per window. The one-collector window controls for the cost of wrapping each query. Timings include query execution, result checks and cache handling. Precheck, HTTP encoding, SWR and parallel workers are outside the timing fixture.
 
@@ -69,6 +75,6 @@ With 24 misses and 20 ms of added RTT, widening the same transaction protocol fr
 
 To reproduce, use Go 1.27.4 in `research/pgx` at archived commit `60253bf`. Set `PGX_STUDY_DSN` to an explicitly created plaintext loopback database with temporary-table privileges. Run `go test -count=1 -v` on PG10 and a current server. Set `PGX_STUDY_TIMING=1` and run `go test -count=1 -v -run TestRoundTrips`. For the delayed arms run `python3 rtt_relay.py --upstream-port PORT --rtt-ms 20` (Python 3.11+) and point the same DSN at the printed loopback port.
 
-## Minimum integration boundary
+## Minimum integration boundary {#integration-boundary}
 
 Consider an opt-in path only after the connection/decoder contracts pass. Start with one borrowed connection, a small finite window and a reviewed set of bounded, read-only, single-statement nonfatal PostgreSQL collectors with no predicates. SQL beginning with SELECT can still invoke volatile functions. Custom or modified definitions need their serial path. Keep initial/fatal checks, fallback barriers and admin outside the window. A working protocol path needs all three Sync boundaries, per-query staging, terminal transport handling, and a single pool budget shared with the probe. No automatic replay after dispatch. If a scrape must guarantee that no later collector runs after cancellation, keep its window at one. The research module implements the wire experiment only. Release acceptance would additionally require a complete exporter path with cache, overlap, reload, shutdown, discovery, role changes, metric parity and bounded resource use.

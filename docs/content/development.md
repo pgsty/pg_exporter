@@ -9,18 +9,18 @@ categories: [Guide]
 
 PG Exporter keeps SQL and metric definitions in YAML. The Go runtime loads those definitions, collects results, and serves HTTP requests. Start a change in the layer that owns the behavior.
 
-Stable **v{{< param version >}}** is the reference for the user manuals. The separate `snort` development branch contains experimental Composite, Patroni, pgBackRest, and PostgreSQL log features; they are absent from `main` and v1.6.1. Their contracts and status are recorded in [Design](/design/).
+Stable **v{{< param version >}}** is the reference for the user manuals. The separate `snort` development branch contains experimental Composite, Patroni, pgBackRest, and PostgreSQL log features; they are absent from `main` and stable releases. Their contracts and status are recorded in [Design](/design/).
 
 ## Repository Layout {#repository-layout}
 
 | Path | Purpose |
 |:---|:---|
-| `exporter/` | CLI parsing, URL/config loading, planning, execution, metrics, health state, HTTP handlers, tests |
+| `exporter/` | Application-internal Go package (`cli.go`, `config.go`, `schema.go`, `pgurl.go`, `exporter.go`, `server.go`, `collector.go`, `histogram.go`, `convert.go`, `metrics.go`, `health.go`, `http.go`, `log.go`, and AST guards in `arch_test.go`) |
 | `config/` | 57 collector files and one schema reference for PostgreSQL 10–19 and PgBouncer |
 | `pg_exporter.yml` | Generated monolithic default config (`make conf`) |
 | `legacy/config/` | Collector definitions for PostgreSQL 9.1-9.6 |
 | `legacy/pg_exporter.yml` | Generated legacy monolithic config (`make conf9`) |
-| [Design Records](/design/) | Canonical rationale, rejected alternatives, invariants, and dated release boundaries |
+| `docs/` | Bilingual Hugo + OINK documentation site (`exp.pgsty.com`), including manuals, [Design Records](/design/), and release notes |
 | `monitor/` | Grafana dashboards and database initialization helper |
 | `package/` | systemd environment/unit files and package scripts |
 | `.goreleaser.yml` | Cross-platform archives, RPM/DEB packages, checksums, Docker images, and GitHub Release |
@@ -45,6 +45,13 @@ release version, so check its revision as well as `--version`.
 For a code change, choose the source revision first. Run `git status --short --branch` to check the current branch and local changes before editing.
 
 ## Test Before and After a Change {#test-before-and-after-a-change}
+
+```bash
+make check    # go mod tidy -diff, generated config parity, -race, go1.21 mux, and go vet
+make lint     # golangci-lint (configured in .golangci.yml)
+```
+
+Or run the individual Go gates directly:
 
 ```bash
 go mod tidy -diff
@@ -148,8 +155,7 @@ GoReleaser produces:
 - amd64/arm64 Docker images and multi-architecture manifests;
 - a GitHub Release for the tag.
 
-Before tagging, align `exporter.Version`, the Makefile version, package metadata,
-and release documentation. After the release workflow finishes, verify archive
+Before tagging, align `exporter.Version`, the Makefile version, `Dockerfile` (`ARG VERSION=`), standalone `package/nfpm-*.yaml` files (verified together by `TestArchVersionSingleSourceOfTruth`), and release documentation. After the release workflow finishes, verify archive
 and package checksums, the container manifest, and the binary’s build revision.
 Then update this site’s `params.version`, download checksums, landing-page
 version data, manuals, and the relevant Design record.
@@ -160,22 +166,16 @@ after deployment.
 
 ## Documentation Workflow {#documentation-workflow}
 
-PG Exporter’s documentation site uses Hugo and the [OINK theme](https://github.com/pgsty/oink). Edit the English (`.md`) and Chinese (`.zh.md`) pages together. The [v1.6.1 source tag](https://github.com/pgsty/pg_exporter/tree/v1.6.1) predates the integrated `docs/` tree.
+PG Exporter’s documentation site lives in `docs/` as a Go submodule boundary (`docs/go.mod`) using Hugo Extended and the [OINK theme](https://github.com/pgsty/oink). Edit the English (`.md`) and Chinese (`.zh.md`) pages together. Note that the [v1.6.1 source tag](https://github.com/pgsty/pg_exporter/tree/v1.6.1) predates the integrated `docs/` tree on `main`.
 
-In a product checkout containing `docs/hugo.yaml`, edit the manuals and release notes under `docs/content/` and run these commands from the product repository root:
-
-```bash
-make docs-serve   # local preview
-make docs-check   # verify Hugo modules and build both languages
-```
-
-The companion repository builds the public site. To check the documentation from a standalone checkout:
+Edit the manuals, design records, and release notes under `docs/content/` and run these commands from the repository root:
 
 ```bash
-git clone https://github.com/pgsty/exp.pgsty.com.git
-make -C exp.pgsty.com check
+make docs-serve   # local production-mode preview
+make docs-build   # clean minified build under docs/public
+make docs-check   # verify Hugo modules and build both languages with path/i18n warnings
 ```
 
-When working with both checkouts, apply the edited pages to the same paths under `content/` in the companion repository. Its `make check` also checks Markdown and internal link targets. Review the rendered commands, tables, and section links in both languages.
+Review the rendered commands, tables, and section links in both languages before committing.
 
-PG Exporter source uses [Apache 2.0](https://github.com/pgsty/pg_exporter/blob/v1.6.1/LICENSE). Original site documentation uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+PG Exporter source uses [Apache 2.0](https://github.com/pgsty/pg_exporter/blob/main/LICENSE). Original site documentation under `docs/` uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

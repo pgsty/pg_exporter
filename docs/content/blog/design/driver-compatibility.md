@@ -1,23 +1,29 @@
 ---
 title: "Which probes can a PostgreSQL driver send?"
+linkTitle: "Driver Compatibility"
 date: "2026-12-05T00:00:00+08:00"
-lastmod: "2026-12-05T00:00:00+08:00"
+lastmod: "2026-12-06T00:00:00+08:00"
+authors: [Vonng]
 description: "The PgBouncer rollback, the wire evidence and the remaining requirements for a single pgx driver."
+summary: "Accepted on main: retain Go lib/pq through database/sql for both PostgreSQL and PgBouncer, with wire-level requirements for any future pgx adapter."
 categories: [design]
-tags: [PostgreSQL, PgBouncer]
+tags: [Design, PostgreSQL, PgBouncer]
 ---
 
-**Accepted and verified on 5 December 2026.** PG Exporter uses the Go driver `github.com/lib/pq` through `database/sql` for both PostgreSQL and PgBouncer. This also sets the driver for future batching work. The deployed contract was evaluated at `cd85e6e` with lib/pq v1.12.3 and Go 1.27.4. The decision records existing behavior. The comparison ran locally against pgx v5.13.0. Delivery covers the design record on local main. Tagging, packaging, deployment and production verification are outside this decision.
+> **Status:** Accepted (retains existing `github.com/lib/pq` driver).<br>
+> **Decision / Last verification:** 2026-12-05 (re-verified on `main` on 2026-12-06).<br>
+> **Scope:** `main` (`cd85e6e` onward) with `github.com/lib/pq` v1.12.3 and Go 1.27.4, evaluated against `pgx` v5.13.0 across PostgreSQL 9.1–19 and PgBouncer 1.8–1.26.1.<br>
+> **Delivery:** Decision record merged on `main` (reproduction fixtures archived in `60253bf:research/pgx`). Retaining `lib/pq` preserves current runtime behavior; tagging, packaging, deployment, and production verification track the v1.7.0 release gate.
 
-## Why the 2024 switch was reverted
+## Why the 2024 switch was reverted {#why-reverted}
 
 PR #52 introduced pgx v5.6.0 through `database/sql` in `155fdcc`, merged as `8b11d2f`. The exporter issued `SHOW VERSION;` for admin and logged a warning on any scan error. Its HTTP checks called the server precheck. The PR neither used pgxpool nor issued an explicit Ping or `SELECT 1`. The maintainer reported two symptoms on PgBouncer 1.22/1.23. The default pgx Query tried the extended protocol on the admin console. Forcing simple queries fixed that path but stdlib's session reset still sent the simple query `-- ping`. PgBouncer logged an invalid command. The maintainer reverted the PR in `e80a810` before v0.7.0. [Original report and maintainer's explanation](https://github.com/pgsty/pg_exporter/issues/56) · [Change](https://github.com/pgsty/pg_exporter/pull/52) · [Revert](https://github.com/pgsty/pg_exporter/commit/e80a810)
 
 Re-running the merged 2024 precheck against 1.22.1 returned a nil error and version zero twice with the default settings. With simple mode it returned version 12201 twice. On the second call the trace showed `Q "-- ping"`, 08P01, disconnect, new startup and successful `Q "SHOW VERSION;"`. This reproduces the log noise with the original code and dependency.
 
-In February 2026, `abfdab2` used `sql.DB.PingContext` on the admin health path with lib/pq. That driver sends `;`. Commit `9a7acf7` replaced it with `SHOW VERSION;`. In October, `872022f` preserved a separate pgx v5.10.0 prototype with simple admin queries, a NOTICE handler and `OptionShouldPing(false)`. Its migration document describes a prototype. [Health fix](https://github.com/pgsty/pg_exporter/commit/9a7acf7) · [Target state contracts](/design/target-state-contracts/)
+In February 2026, `abfdab2` used `sql.DB.PingContext` on the admin health path with lib/pq. That driver sends `;`. Commit `9a7acf7` replaced it with `SHOW VERSION;`. In October 2026, an unmerged prototype branch (`M1`) explored pgx v5.10.0 with simple admin queries, a NOTICE handler, and `OptionShouldPing(false)` without shipping. [Health fix](https://github.com/pgsty/pg_exporter/commit/9a7acf7) · [Target state contracts](/design/target-state-contracts/)
 
-## What crossed the wire
+## What crossed the wire {#wire-evidence}
 
 Tests used local PostgreSQL 18.7, PgBouncer 1.22.1 and 1.26.1, a stats user and a plaintext loopback relay that decoded frontend/backend frames. The PgBouncer aliases forwarded to the same PostgreSQL database in session and transaction modes. Each test checked fresh use, immediate reuse, reuse after 1.1 s, disconnection and the following acquisition. The 2024 pair used pgx v5.6.0 and pq v1.10.9, the current pair pgx v5.13.0 and pq v1.12.3. The older pq requires PgBouncer to accept or ignore its `extra_float_digits` startup parameter.
 
@@ -27,7 +33,7 @@ Tests used local PostgreSQL 18.7, PgBouncer 1.22.1 and 1.26.1, a stats user and 
 | `SELECT 1` | One row, value 1 | Same rejection |
 | `SHOW VERSION;` | `42704` (unknown setting) | One version row on 1.22.1 and 1.26.1. On 1.11.0 a NOTICE, CommandComplete and no rows |
 
-Upstream changed SHOW VERSION from NOTICE to a normal row in **1.12.0**. The baseline comment suggesting “1.12+” for NOTICE has the direction reversed. Its row-or-NOTICE implementation handles both response styles. [PgBouncer 1.12 release notes](https://www.pgbouncer.org/changelog.html)
+Upstream changed SHOW VERSION from NOTICE to a normal row in **1.12.0**. An earlier baseline comment suggesting “1.12+” for NOTICE had the direction reversed (corrected on `main`); its row-or-NOTICE implementation handles both response styles. [PgBouncer 1.12 release notes](https://www.pgbouncer.org/changelog.html)
 
 A fresh connection with ordinary settings performs startup/authentication and receives ReadyForQuery. Opening a pool is lazy. The first real Query on default pgx stdlib prepares a named statement with Parse/Describe/Sync. Admin rejects Parse. Simple mode sends a single Query. The PostgreSQL probe on the baseline is `SELECT pg_catalog.pg_is_in_recovery();`. Admin precheck parses the version from the row or NOTICE and the health query accepts `sql.ErrNoRows`. Both exporters reported healthy on all tested admin versions. A business database behind PgBouncer runs the PostgreSQL probe.
 
@@ -36,7 +42,7 @@ A fresh connection with ordinary settings performs startup/authentication and re
 * On healthy admin, implicit ping failure discarded a usable connection. A fresh connection then served the requested SHOW. The query succeeded despite an error log and a new login. With supported simple SQL the business aliases reused their connection. The 1.22.1 transaction pool with named preparation disabled also showed a prepared-name collision after reconnect under default pgx. Simple mode avoids named statements.
 * Disabling automatic Ping removes this traffic. An idle socket can still have a queued EOF. A pre-use passive `PgConn.CheckConn()` in stdlib ResetSession returning `driver.ErrBadConn`, or in pgxpool PrepareConn returning `false, nil`, replaced a deliberately cut connection before the first query. With both automatic Ping hooks disabled on v5.10.0, stdlib completed the first query after the cut, while native pool reuse returned a closed-connection error once and recovered next time. The passive check has a 1 ms read deadline on a quiet connection. A silent network partition still requires a bounded request. Retry belongs before sending application SQL. An ambiguous write cannot safely be replayed.
 
-## What a unified driver would have to preserve
+## What a unified driver would have to preserve {#driver-contracts}
 
 | Contract | Observation and acceptance boundary |
 | --- | --- |
@@ -45,9 +51,9 @@ A fresh connection with ordinary settings performs startup/authentication and re
 | Host selection and sockets | An explicit socket directory worked. With host omitted, pq defaulted to TCP localhost while pgx selected the system socket directory on the test host. pgx sent `hostaddr` as a startup GUC (42704). A single-host lookup override that kept the host for TLS while dialing its IP passed verify-full. A full adapter needs aligned multi-host/port/address fallbacks, the host used for password matching, environment defaults and the hostless socket policy. Requiring operators to replace the hostname with an IP can break certificate verification. |
 | Password files | Both drivers authenticated via a mode-0600 PGPASSFILE on TCP. pq ignored mode 0644, pgx accepted it. pq matched both the explicit socket directory and localhost, pgx matched localhost only. pq reread a rotated file on physical redial. A parsed pgx config kept the old password and the next login failed. Preserve the Unix mode check and matching rules, read at redial for each actual endpoint, and respect explicit passwords. |
 | TLS | Both passed require, verify-ca, verify-full with a trusted name, and client-certificate login. Both rejected the wrong CA, a hostname mismatch and omission of a required client certificate. With a mode-0644 client key, pq rejected login and pgx accepted it. pq accepted `ssl_min_protocol_version`. pgx forwarded it and the backend rejected it (55P02). Map TLS restrictions onto every fallback, including file permissions, configured roots, hostname and address separation. The M1 rejection list would require deployment changes. |
-| Row decoding and public Go entry | stdlib returned int64, float64, bool, time.Time and decoded bytea. Numeric and text[] arrived as strings versus pq byte slices. Existing scalar conversion and pgtype's text-array scanner handled these fixtures. A date label was Unix seconds, bytea was `abc`, scaled numeric 7, timestamp seconds 1577934245, NULL default 3 and histogram sum 2.25. The native reader in `5e5ab4c` emitted a date literal and hex bytea label. Its exported `NewCollector(q, s).Collect(ch)` after `s.Check()` emitted zero metrics and reported an uninitialized database. Its scrape used a different path. The stdlib prototype returned the same values as pq through both entry points. |
+| Row decoding and public Go entry | stdlib returned int64, float64, bool, time.Time and decoded bytea. Numeric and text[] arrived as strings versus pq byte slices. Existing scalar conversion and pgtype's text-array scanner handled these fixtures. A date label was Unix seconds, bytea was `abc`, scaled numeric 7, timestamp seconds 1577934245, NULL default 3 and histogram sum 2.25. An unmerged native-pgx study branch emitted a date literal and hex bytea label, and its exported `NewCollector(q, s).Collect(ch)` after `s.Check()` emitted zero metrics and reported an uninitialized database because its scrape used a different path. The stdlib prototype returned the same values as pq through both entry points. |
 
-## Scope of the live comparison
+## Scope of the live comparison {#live-comparison}
 
 The baseline and the stdlib prototype scraped a primary of **every PostgreSQL 9.1–9.6 release line** with the legacy bundle and **every major from 10 through 19** with the default bundle. A physical 18.7 standby was checked separately. The monitoring user on 10–13 had the documented subscription OID grant. Precheck, independent probe, public Go Collector, scrape up metric, and digests of metric family names and label keys agreed. On the first pq runs on 16 and 17, one collector on each reported an error. Two repetitions in reverse driver order were clean on both. Equal schemas on these instances do not establish equal sample values for every data distribution. Actual admin scrapes passed on PgBouncer 1.8.1, 1.11.0, 1.16.1, 1.22.1, 1.23.1, 1.24.1, 1.25.1 and 1.26.1, including the documented 1.8 floor. M1's own live tests also passed on three admin versions, TCP, TLS and Unix sockets.
 

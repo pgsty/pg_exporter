@@ -70,7 +70,7 @@ URL 中省略的字段可由驱动支持的环境变量补齐，例如 `PGHOST`�
 Go/进程指标与健康端点仍然可用。`--disable-cache` 绕过主查询结果缓存，
 谓词查询仍使用各自配置的缓存。
 
-`--connect-timeout` 用于每次元数据预检操作和健康探测，非正值按 100 毫秒处理。连接建立的超时可通过 DSN 参数 `connect_timeout` 设置，单位为秒。采集器 SQL 使用独立的 YAML `timeout`，单位也是秒。
+`--connect-timeout` 用于每次元数据预检操作和健康探测（**v1.7.0（待发布）** 将每次 PostgreSQL 预检合并为单个 `--connect-timeout` 预算下的一次 SQL 往返），非正值按 100 毫秒处理。连接建立的超时可通过 DSN 参数 `connect_timeout` 设置，单位为秒。采集器 SQL 使用独立的 YAML `timeout`，单位也是秒。
 
 新发现的数据库如果在预检时超时，导出器会在下次抓取时重试。正常预检经常超过 100 毫秒时，可以调大 `--connect-timeout`。
 

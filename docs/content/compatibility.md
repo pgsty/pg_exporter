@@ -15,7 +15,7 @@ Choose an artifact for the exporter host and a collector configuration for the d
 |:---|:---|:---|
 | PostgreSQL 10-18 | Default support | `pg_exporter.yml` / `config/` |
 | PostgreSQL 19 | Version-specific branches included | Default config; check queries against your server build |
-| PostgreSQL 9.1–9.6 | Legacy collectors | [`legacy/pg_exporter.yml` from the v1.6.1 source tag](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml) |
+| PostgreSQL 9.1–9.6 | Legacy collectors | [`legacy/pg_exporter.yml` from the v1.6.1 source tag](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml) ([`main` branch](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml) includes unreleased v1.7.0 OID tie-breakers and PgBouncer 1.26+ stats) |
 | PostgreSQL 9.0 and older | Unsupported | — |
 | PgBouncer 1.8+ | Version-specific collectors | `0910`-`0940` collector files; connect to the admin database |
 {.full-width .wide .expand}
@@ -30,9 +30,25 @@ The v1.6.0 release baseline passed primary collection as a non-superuser on Post
 
 The v1.6.1 maintenance release passed the full race and Go 1.21 HTTP-mux test suites, module and generated-config gates, six-target cross-builds, RPM/DEB package installation and checksum checks (Debian 12 and Rocky Linux 9), published multi-arch Docker CA/TLS/payload and live streaming-primary verification, and non-superuser (`monitor`) live acceptance across PostgreSQL 9.1–9.6 (`legacy/pg_exporter.yml`), PostgreSQL 10–18 and 19 RC1 primaries (`pg_exporter.yml`), PostgreSQL 18 and 19 RC1 physical streaming standbys, and PgBouncer 1.26.1 with zero query errors. Windows, Linux ppc64le, and Intel macOS artifacts received build/checksum checks rather than runtime acceptance. The [v1.6.1 release note](/release/v1.6.1/#verification-scope) distinguishes CI from release-time tests on live targets.
 
+The **v1.7.0 (unreleased)** candidate on `main` adds `golangci-lint`, AST architecture guards, Docker CI scraping with revoked `pg_index` / `pg_sequence` / `pg_extension` catalog grants, and live non-superuser verification across PostgreSQL 9.1–9.6 (`legacy/pg_exporter.yml`), PostgreSQL 10–19.0 primaries, PostgreSQL 18 and 19 streaming standbys, and PgBouncer 1.8 through 1.26.1. Tagging and published release artifacts remain pending.
+
 ## Metric and Dashboard Compatibility {#metric-compatibility}
 
 An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), and [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
+
+### Exporter v1.6.1 → v1.7.0 (unreleased) {#exporter-170-metrics}
+
+No existing PostgreSQL metric names, label keys, types, histogram buckets, CLI flags, or HTTP routes are removed or renamed. On `main`, the default bundle defines **58 YAML files, 97 branches, 59 namespaces, and 462 distinct metric definitions** (legacy bundle: **39 files, 61 branches, 38 namespaces, 299 metric definitions**):
+
+| Surface | Change | Upgrade action |
+|:---|:---|:---|
+| `pgbouncer_stat_total_client_login_count`, `pgbouncer_stat_avg_client_login_count` | New Counter and Gauge labeled by `datname` in `pgbouncer_stat_126` (`min_version: 12600`); `pgbouncer_stat_124` sets `max_version: 12600` | Deploy the new YAML; for custom PgBouncer configs, merge both the new `126` branch and the `124` upper bound |
+| PgBouncer 1.8 `SHOW VERSION` | Two-part version strings (`1.8`) parse as `10800`, fixing HTTP 500 on `/metrics` | Upgrade the binary |
+| `pg_table_*`, `pg_index_*`, `pg_seq_*` | Read through PostgreSQL statistics views without requiring direct `pg_index` or `pg_sequence` grants; Top-256 / Top-512 / Top-128 cutoffs break ties by ascending OID; unprivileged sequences emit `pg_seq_last_value` as `NaN` while keeping block I/O counters | Deploy the new YAML; expect deterministic boundary selection on tied relations and grant sequence `USAGE` or `SELECT` if `last_value` is required |
+| PostgreSQL connections and precheck | Startup sends the `lib/pq`-resolved `application_name` (`pg_exporter` when empty); `postgresPrecheck` runs in 1 RTT (`postgresForkedMetadataSQL` skips `pg_database`); pool `connMaxLifeTime` staggers across `10m`–`12m` | Upgrade the binary; set `application_name` in the URL or `PGAPPNAME` if overriding the session name |
+| Auto-discovered databases | Up to 4 peripheral databases collect concurrently (`MaxConn = 1` each); database-local errors on the main target preserve previously discovered databases, while dial failures and `57P03` across all hosts skip them | Allow at least **7** connections on the monitoring role (`3` main + `4` concurrent peripheral scrapes) when monitoring three or more discovered databases |
+| `/metrics`, `--web.config.file`, and directory configs | Optional `Accept: text/plain; version=1.0.0` (`0.0.4` default); live `rate_limit` reloads; `.yml`/`.yaml` directory symlinks followed (cycles skipped with warning); equal-priority branches ordered by branch name | Optional; keep `pg_exporter/exporter` Go callers updated for terminal `Close()` and instance-scoped `Reload()` |
+{.full-width .wide .expand}
 
 ### Exporter v1.6.0 → v1.6.1 {#exporter-161-metrics}
 

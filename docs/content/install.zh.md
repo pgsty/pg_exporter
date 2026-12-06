@@ -126,6 +126,6 @@ curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.6.1/legacy/pg_e
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
 
-v1.2.0 至 v1.6.0 源码标签中的 legacy 表大小查询在 PostgreSQL 9.1 上遇到没有 TOAST 存储的表时，可能报 `could not open relation with OID 0`，导致该采集器的 `pg_table_size_*` 样本整组缺失。上述 v1.6.1 配置已包含修复。二进制压缩包和 RPM／DEB 只附带面向 PostgreSQL 10+ 的默认配置。
+v1.2.0 至 v1.6.0 源码标签中的 legacy 表大小查询在 PostgreSQL 9.1 上遇到没有 TOAST 存储的表时，可能报 `could not open relation with OID 0`，导致该采集器的 `pg_table_size_*` 样本整组缺失。上述 v1.6.1 配置已包含修复，[`main` 分支上的 `legacy/pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml) 另包含 v1.7.0（待发布）的 OID 消歧与 PgBouncer 1.26+ 登录统计分支。二进制压缩包和 RPM／DEB 只附带面向 PostgreSQL 10+ 的默认配置。
 
 内置 PgBouncer 采集器要求 1.8 或更高版本。版本选择、体系结构与采集器前置条件见[兼容性](/zh/compatibility/)。

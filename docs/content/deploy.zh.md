@@ -63,11 +63,11 @@ pg_exporter \
 ### 创建监控用户 {#create-the-monitoring-user}
 
 ```sql
-CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 5;
+CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 10;
 GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 ```
 
-在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。PostgreSQL 主连接池最多使用 3 个连接，每个额外数据库最多 1 个。按使用该账号的所有 exporter 设置连接上限，并授予各监控库的 `CONNECT` 权限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
+在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。PostgreSQL 主连接池最多使用 3 个连接，每个额外数据库最多 1 个；**v1.7.0（待发布）** 最多同时采集 4 个已发现数据库（单个 exporter 峰值最多同时占用 7 个会话，连接按 10–12 分钟错峰回收）。按使用该账号的所有 exporter 设置连接上限，并授予各监控库的 `CONNECT` 权限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
 
 ### 使用 .pgpass 管理密码 {#manage-passwords-with-pgpass}
 
@@ -93,7 +93,7 @@ export PG_EXPORTER_URL='postgres://monitor@db.example.com:5432/postgres?sslmode=
 
 ### HTTP 端口侧的保护 {#protecting-the-http-port}
 
-`/metrics` 之外，`/reload`、`/explain`、`/stat` 属于管理端点：能访问该端口的任何人都可以读取配置与运行态信息、触发重载。如果 exporter 暴露在共享网络中，请通过 `--web.config.file`（[exporter-toolkit web 配置](https://github.com/prometheus/exporter-toolkit/blob/v0.20.0/docs/web-configuration.md)）启用 TLS/Basic Auth，或在防火墙/反向代理层限制来源。
+`/metrics` 之外，`/reload`、`/explain`、`/stat` 属于管理端点：能访问该端口的任何人都可以读取配置与运行态信息、触发重载。如果 exporter 暴露在共享网络中，请通过 `--web.config.file`（[exporter-toolkit web 配置](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md)）启用 TLS/Basic Auth，或在防火墙/反向代理层限制来源。
 
 ## Systemd 部署（RPM/DEB 包） {#systemd-deployment-rpmdeb-packages}
 
@@ -114,7 +114,7 @@ sudo journalctl -u pg_exporter -n 50 --no-pager
 
 | 改动内容 | 执行命令 |
 |:---|:---|
-| 采集器 YAML | `sudo systemctl reload pg_exporter`（v1.6.1 单元）或 [`POST /reload`](/zh/api/#get-reload--post-reload) |
+| 采集器 YAML | `sudo systemctl reload pg_exporter`（v1.6.1 起）或 [`POST /reload`](/zh/api/#get-reload--post-reload) |
 | 二进制、环境文件或连接 URL 密钥 | `sudo systemctl restart pg_exporter` |
 | 服务单元或其覆盖配置 | 先执行 `sudo systemctl daemon-reload`，再执行 `sudo systemctl restart pg_exporter` |
 

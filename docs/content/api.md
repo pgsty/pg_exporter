@@ -203,7 +203,7 @@ On Unix, `SIGHUP` and `SIGUSR1` also reload configuration. `SIGTERM` terminates 
 
 ### GET /explain {#get-explain}
 
-Returns plain-text definitions of the main target’s selected collectors, including SQL, tags, TTL, timeout, and metric mappings. The output is empty before the first plan and immediately after a reload. Scrape first:
+Returns plain-text definitions of the main target’s selected collectors, including SQL, tags, TTL, timeout, and metric mappings (**in v1.7.0 (unreleased)**, equal-priority branches appear in deterministic branch-name order). The output is empty before the first plan and immediately after a reload. Scrape first:
 
 ```bash
 curl -fsS http://127.0.0.1:9630/metrics >/dev/null

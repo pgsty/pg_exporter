@@ -68,7 +68,7 @@ type Server struct {
 	// or budget exhaustion rather than a target failure.
 	interrupted bool
 
-	// PgBouncer 1.12+ may deliver SHOW VERSION via a NOTICE message.
+	// PgBouncer before 1.12 delivers SHOW VERSION via a NOTICE message.
 	noticeMu   sync.Mutex
 	lastNotice string
 

@@ -75,7 +75,7 @@ YAML metrics. `--disable-intro` also hides `pg_up`, `pg_version`, and
 `--disable-cache` bypasses the main result cache; each predicate keeps its own
 configured cache.
 
-`--connect-timeout` applies to each metadata precheck operation and to the health probe. A nonpositive value uses 100 ms. Set the DSN `connect_timeout` (seconds) to bound connection establishment. Collector SQL uses the separate YAML `timeout` (seconds).
+`--connect-timeout` applies to each metadata precheck operation and to the health probe (**in v1.7.0 (unreleased)**, each PostgreSQL precheck runs in a single SQL round trip under one `--connect-timeout` budget). A nonpositive value uses 100 ms. Set the DSN `connect_timeout` (seconds) to bound connection establishment. Collector SQL uses the separate YAML `timeout` (seconds).
 
 If a newly discovered database times out during precheck, the exporter tries it again on the next scrape. Raise `--connect-timeout` if normal prechecks regularly take longer than 100 ms.
 

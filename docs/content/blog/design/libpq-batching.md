@@ -1,15 +1,21 @@
 ---
 title: "Batching collectors with Go lib/pq"
+linkTitle: "lib/pq Collector Batching"
 date: "2026-12-05T00:00:00+08:00"
-lastmod: "2026-12-05T00:00:00+08:00"
+lastmod: "2026-12-06T00:00:00+08:00"
+authors: [Vonng]
 description: "What survives a failed or canceled batch, and how many round trips a fixed precheck can save."
+summary: "Rejected: sending SQL for independent collectors ahead of time breaks per-collector failure, cache, and cancellation invariants under Go lib/pq; single-RTT precheck adopted separately."
 categories: [design]
-tags: [PostgreSQL, PgBouncer]
+tags: [Design, PostgreSQL, PgBouncer]
 ---
 
-**Decided and verified on 5 December 2026.** PG Exporter schedules one collector at a time with Go 1.27.4 and `github.com/lib/pq` v1.12.3 on local main `d19ef52`. **Sending SQL for independent collectors ahead of time was rejected.** Fields that already belong to one collector and share its failure policy can use one SQL statement. Two prototypes cut a fixed precheck to one round trip. Partial failure and timeout ownership still constrain that change. Delivery covers the design record on local main; reproducible tests and scripts remain archived at `bc229c6`. There was no product merge, release, deployment or production verification of batching. [Driver decision](/design/driver-compatibility/) · [Earlier protocol study](/design/restricted-pipeline/)
+> **Status:** Rejected (cross-collector SQL batching); single-RTT precheck adopted separately in [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/).<br>
+> **Decision / Last verification:** 2026-12-05.<br>
+> **Scope:** `main` (`d19ef52`) with Go 1.27.4 and `github.com/lib/pq` v1.12.3 across PostgreSQL 9.6, 10, and 18.7 plus PgBouncer 1.26.1.<br>
+> **Delivery:** Decision record merged on `main`. Cross-collector batching was never merged into `main`, tagged, packaged, or deployed; the exploratory study harness was kept on a separate unmerged study branch outside `main`. [Driver decision](/design/driver-compatibility/) · [Earlier protocol study](/design/restricted-pipeline/)
 
-## What should happen to A and C when B fails?
+## What should happen to A and C when B fails? {#partial-failure}
 
 Suppose three ordinary collectors run in order. A succeeds, B returns a row and then divides by zero, and C succeeds. A and C should publish. B should discard its entire result and record a query error. The main target can report `pg_up 1` after passing its precheck and fatal collectors. A fatal failure stops the rest of that database's pass. Earlier successful samples can remain visible. A fatal failure on the main target gives `pg_up 0` and an HTTP 200 response is possible. Discovered databases have their own passes. An independent probe supplies `/up`.
 
@@ -24,7 +30,7 @@ On disposable PostgreSQL 9.6.24, 10.21 and 18.7, A and C inserted 11 and 33 into
 
 `sql.Rows.NextResultSet()` traverses result sets in a simple Query. The message still has one final acknowledgement. An error can surface while draining the preceding set. A syntax error anywhere in the string prevented A from starting. Conversely, a deferred unique constraint let the client see 11, 11 and 33 before a final `23505` rolled back all three inserts. Separate Query messages demonstrate that PostgreSQL can isolate ordinary SQL errors. Go lib/pq v1.12.3 has no public API to queue them on one connection. The test used the driver's own message encoder and reader. [PostgreSQL simple query flow](https://www.postgresql.org/docs/current/protocol-flow.html#PROTOCOL-FLOW-SIMPLE-QUERY) · [lib/pq result handling](https://github.com/lib/pq/blob/v1.12.3/rows.go)
 
-## What else a batch must preserve
+## What else a batch must preserve {#batch-invariants}
 
 - **Go can detect a fatal error after SQL succeeds.** Two scalar rows with the same labels caused a duplicate-series error in the exporter. The real metrics handler ran fatal collectors first, returned `pg_up 0`, retained the earlier value 7 and left both the later fatal and ordinary sequence calls unexecuted. Joining the later SQL to the failing collector still produced `pg_up 0` but advanced the sequence. A PL/pgSQL exception block caught division by zero and ran its next statement. The server cannot catch a subsequent Go decoding error.
 - **Skip decisions happen at different times.** The plan excluded `skip: true`. Predicate false, NULL or zero rows skips the main SQL. A false predicate protected a missing table and incremented the skip counter. Adding `WHERE false` to a query referencing that table still failed analysis with `42P01`. A custom multi-statement collector `SELECT 41; SELECT 42` published the first set's 41 on the serial path.
@@ -36,7 +42,7 @@ A connection cut replaced the server's final `ReadyForQuery` with EOF. The drive
 
 On PgBouncer 1.26.1, the session and transaction business aliases both reproduced the in-message `22012`. The next independent query succeeded. The admin console accepted a single `SHOW VERSION` and the standard bundle's `SHOW STATS`, yielding `pgbouncer_up 1` and the 1.26 client-login counter. The joined `SHOW VERSION; SHOW VERSION;` produced `08P01` and an invalid-command log entry. Admin collection uses individual SHOW commands.
 
-## The cost of the round trips
+## The cost of the round trips {#round-trip-cost}
 
 Both methods used the same monitoring role, one warmed physical connection and the same 24 ordered integer queries on PG18.7. Each method checked all 24 values. One scenario refreshed every entry. The other refreshed four and served 20 from a 60 s cache. Width eight joined consecutive due statements in a simple Query. Method order alternated over 20 measured passes. Numbers are median / p95 in milliseconds including row consumption and cache processing. The loopback relay added half the indicated RTT in each direction. The measurements cover successful queries and exclude precheck, HTTP encoding and other collectors.
 
@@ -49,21 +55,19 @@ Both methods used the same monitoring role, one warmed physical connection and t
 
 At high RTT, reducing 24 exchanges to three paid off. A real first scrape on the empty 18.7 primary installed and refreshed 38 collectors, including one fatal collector and none with predicates. The immediate second scrape refreshed **zero** collectors and still ran the precheck. The PG10.21 default and PG9.6.24 legacy bundles refreshed 30 and 24 on their first passes and zero on their second. Scrape interval, actual expired entries, load and network path determine how much of a real scrape can benefit.
 
-## Minimum implementation boundary
+## Minimum implementation boundary {#implementation-boundary}
 
 Give each independent collector its own start, success and cache decisions. Fields that already belong to one atomic result can share a query, as `pg_setting` does for several settings. Combining two existing named collectors would change which samples disappear together and how self-monitoring accounts for them.
 
 The fixed precheck has a measurable round trip. At 20 ms added RTT, both approaches read the same version, recovery status, database, user, database list, schemas and extensions. The existing two calls took **48.84 ms** at the median. Adding the version to the metadata row took **24.44 ms**. A single Query with two result sets took **24.17 ms**. All three produced identical facts on a healthy instance.
 
-On a dedicated database that denied the monitoring role access to `pg_extension`, the real `Server.Check()` on `d19ef52` and the single-row proposal `e2ce514` both returned the metadata error `42501` and marked the target down. On the first check the baseline retained version **180007**. The single-row proposal retained **0**. The two-result prototype recovered the version before receiving the second statement's execution error. The baseline also grants version and metadata each a connection timeout. One call has a single client budget. Accepting a precheck optimization requires resolving version publication, plan invalidation and timeout ownership on partial failure as a separate decision — subsequently adopted in [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/).
+On a dedicated database that denied the monitoring role access to `pg_extension`, the two-query `Server.Check()` on `d19ef52` and the single-row precheck prototype both returned the metadata error `42501` and marked the target down. On the first check the two-query baseline retained version **180007**, while the single-row prototype retained **0**. The two-result prototype recovered the version before receiving the second statement's execution error. The baseline also grants version and metadata each a connection timeout, whereas one call has a single client budget. Accepting a precheck optimization requires resolving version publication, plan invalidation and timeout ownership on partial failure as a separate decision — subsequently adopted in [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/).
 
-### Reproduction
+### Study setup {#reproduction}
 
-From archived commit `bc229c6`, use a disposable loopback cluster. Create the login role `study_monitor` with TEMP privilege and a schema named `pq_batch_study` owned by the role. Grant `pg_monitor` on PG10+ and the documented SELECT privilege on `pg_subscription.oid` on PG10–13. Set `PQ_BATCH_PORT` to the port serving its `postgres` database. The optional PgBouncer fixture takes `PQ_BATCH_ADMIN_PORT`, a stats user and business aliases `sessiondb` and `txdb` pointing to the test database. For the permissions case, create another database named `pq_batch_meta`, revoke PUBLIC's SELECT on `pg_catalog.pg_extension` there and set `PQ_BATCH_ACL_PORT`. [Monitoring role grants](/start/)
+The timing and fault-injection measurements above ran against disposable loopback clusters with login role `study_monitor` (`pg_monitor` on PG10+ and `SELECT (oid)` on `pg_subscription` on PG10–13, plus TEMP privilege on a dedicated study schema). The PgBouncer fixture used a `stats_users` login and business aliases `sessiondb` and `txdb` forwarding to the test database; the permissions fixture revoked `PUBLIC` `SELECT` on `pg_catalog.pg_extension` in a dedicated database. [Monitoring role grants](/start/)
 
-```sh
-go test -race -tags pqbatchstudy -count=1 -v -run '^TestPQBatch' -skip 'Timing$' ./exporter
-go test -tags pqbatchstudy -count=1 -v -run '^TestPQBatch.*Timing$' ./exporter
-```
+The unmerged `pqbatchstudy` harness exercised both correctness (`^TestPQBatch` excluding `Timing$`, under `-race`) and latency (`^TestPQBatch.*Timing$`) arms against `lib/pq` v1.12.3:
 
-For added RTT, run the Python 3.11+ TCP relay `research/libpq/rtt_relay.py` with `--upstream-port PORT --rtt-ms 20` and point the timing tests at the emitted loopback port. For the independent-message test, copy the lib/pq v1.12.3 source outside the repository, excluding its upstream `*_test.go` files. Add `research/libpq/testdata/simple_messages_test.go` at the module root and run `go test -race -run '^TestSeparateSimpleQueries$'` there with the same `PQ_BATCH_PORT`.
+- Simulated WAN latency used a local Python 3.11+ TCP relay adding half of `--rtt-ms` in each direction while preserving TCP byte order.
+- The independent-`Q` wire test used an external copy of `lib/pq` v1.12.3's message encoder and reader (`TestSeparateSimpleQueries`) to send separate `Query` frames in one write without changing the shipped exporter dependency.

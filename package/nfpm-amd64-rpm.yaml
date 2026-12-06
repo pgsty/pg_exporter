@@ -13,7 +13,9 @@ description: |
 
 vendor: "PGSTY"
 homepage: "https://exp.pgsty.com"
-license: "Apache-2.0 License"
+license: "Apache-2.0"
+section: "database"
+priority: "optional"
 
 provides:
   - pg_exporter

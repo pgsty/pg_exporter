@@ -23,7 +23,7 @@ PG Exporter searches for configuration in the following order:
 
 Directory mode details:
 
-- Only `.yml` / `.yaml` files in that directory are loaded, non-recursively
+- Only `.yml` / `.yaml` entries in that directory are loaded; ordinary subdirectories are ignored. **In v1.7.0 (unreleased)**, `.yml` / `.yaml` symlinks pointing to collector directories are followed, and symlinks that cycle back to an ancestor directory being loaded are skipped with a warning
 - Files are loaded in lexicographic order. A later file with the same top-level key replaces the whole collector branch
 - A directory with no YAML files loads zero collectors. If YAML files are present, at least one must supply valid collectors. Other invalid files are skipped with a warning. The same rules apply on reload
 - The selected file or directory is the complete configuration. It is not merged with another standard path. An explicit path that fails to load does not fall back to the defaults
@@ -132,7 +132,7 @@ Validation rules:
 - `HISTOGRAM` columns must define `bucket`: a finite, strictly increasing list of bucket upper bounds; the `+Inf` bucket is appended automatically
 - Metric names and label names are validated against Prometheus naming rules during load; invalid configs fail fast
 - At startup and reload, constant labels are checked against query labels. With built-in metrics enabled, `datname` and `query` are also reserved. If any configured collector uses `HISTOGRAM`, a constant label named `le` is rejected
-- SQL results must include every `LABEL` and `HISTOGRAM` column, even for zero-row results. Missing either rejects the whole collector result. A missing `GAUGE` or `COUNTER` column is logged and omitted
+- SQL results must include every `LABEL` and `HISTOGRAM` column, even for zero-row results. Missing either rejects the whole collector result. A missing `GAUGE` or `COUNTER` column is logged and omitted (**in v1.7.0 (unreleased)**, columns are resolved once per query execution so a missing scalar column logs one warning per query rather than once per row)
 - Queries with a returned `GAUGE` or `COUNTER` column must have unique label tuples. Repeated tuples reject the entire collector result; other collectors continue unless `fatal: true`. Histogram-only queries aggregate repeated tuples. Separate collectors must still avoid exporting the same metric and label set
 - `scale` and `default` must be finite numbers; NaN and infinity are rejected during loading
 - If you use one-line inline `metrics` definitions, keep `description` values double-quoted to avoid YAML ambiguity
@@ -150,7 +150,7 @@ pg_stat_database:  # Must be unique
 
 Branches for different server versions can share `name`. Their version ranges and tags must select at most one branch for the same metric series. The planner selects every eligible branch; it does not choose one winner for each name.
 
-`priority` sets execution order, with lower values first. Fatal collectors run before non-fatal collectors. In directory mode, omitted priorities become `100 +` the successfully loaded file’s position. In a single file, an omitted priority stays zero. Set distinct priorities when order matters.
+`priority` sets execution order, with lower values first. Fatal collectors run before non-fatal collectors. In directory mode, omitted priorities become `100 +` the successfully loaded file’s position. In a single file, an omitted priority stays zero. Set distinct priorities when order matters; **in v1.7.0 (unreleased)**, equal-priority collectors are ordered deterministically by branch name across planning, execution, `--dry-run`, and `/explain`.
 
 ### Query Definition {#query-definition}
 

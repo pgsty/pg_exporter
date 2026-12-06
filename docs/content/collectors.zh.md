@@ -13,7 +13,7 @@ PG Exporter v{{< param version >}} 在 [`config/`](https://github.com/pgsty/pg_e
 
 按指标名称跨版本分支去重，v1.6.1 定义了 **59 个采集器命名空间、460 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
 
-**v1.7.0（待发布）** 为 PgBouncer 1.26+ 增加两个按 `datname` 区分数据库的指标。`pgbouncer_stat_total_client_login_count` 是成功登录次数的计数器，`pgbouncer_stat_avg_client_login_count` 是上个统计周期平均每秒登录次数的 Gauge。更新采集器 YAML 后重载即可采集。手工合并时，需要同时加入 `pgbouncer_stat_126` 分支，并为 `pgbouncer_stat_124` 设置 `max_version: 12600`。[PgBouncer 登录统计](/zh/design/target-state-contracts/#pgbouncer-login-stats)
+**v1.7.0（待发布）** 将默认配置扩展为 **97 个分支、462 个去重指标名**：为 PgBouncer 1.26+ 增加两个按 `datname` 区分数据库的指标，`pgbouncer_stat_total_client_login_count` 是成功登录次数的计数器，`pgbouncer_stat_avg_client_login_count` 是上个统计周期平均每秒登录次数的 Gauge。更新采集器 YAML 后重载即可采集；手工合并时，需要同时加入 `pgbouncer_stat_126` 分支，并为 `pgbouncer_stat_124` 设置 `max_version: 12600`。此外，`pg_table`、`pg_index` 与 `pg_seq` 改由 PostgreSQL 标准统计视图读取指标，撤销 `pg_index` 或 `pg_sequence` 的直接目录权限不会导致关系指标缺失。[PgBouncer 登录统计](/zh/design/target-state-contracts/#pgbouncer-login-stats) · [预检与多库调度](/zh/design/precheck-and-discovery-scheduling/#decisions)
 
 升级 PostgreSQL 或替换采集器配置前，请核对[指标兼容性与迁移对照表](/zh/compatibility/#metric-compatibility)。其中区分 v1.5.0 的标签／状态修正、PG19 的新增指标与语义变化、较早 PostgreSQL 版本已移除的指标，并提供避免告警因时序缺失而静默的检查方法。
 
@@ -167,7 +167,7 @@ v1.5.0 配置修正了订阅身份与接收器状态。替换旧采集器配置�
 
 每对象和每查询采集器是主要的基数来源。在大规模环境中启用前重点检查：
 
-- 每个数据库中，`pg_table` 按 `relpages` 取最多 256 个关系，`pg_index` 按 `idx_tup_read` 取最多 512 个索引，`pg_func` 按总耗时取最多 128 个带模式名的函数名，同一模式的重载函数合并统计。`pg_seq` 最多返回 128 个序列，查询未指定顺序。
+- 每个数据库中，`pg_table` 按 `relpages` 取最多 256 个关系，`pg_index` 按 `idx_tup_read` 取最多 512 个索引，`pg_func` 按总耗时取最多 128 个带模式名的函数名，同一模式的重载函数合并统计。`pg_seq` 最多返回 128 个序列：v1.6.1 的查询未指定顺序，**v1.7.0（待发布）** 对 `pg_table`、`pg_index` 和 `pg_seq` 统一按升序 OID 消歧（`pg_seq` 同时排除其他会话的临时模式，监控角色缺少序列 `USAGE` 或 `SELECT` 权限时 `pg_seq_last_value` 输出 `NaN` 并保留块读写计数）。
 - `pg_query` 先筛选 `pg_stat_statements` 中 `userid != 10` 且 `calls > 4` 的记录，再按数据库和查询 ID 分组，按调用次数降序取最多 128 组。
 - `pg_table_size` 在每个数据库中按总大小返回最多 256 张普通表。两个可选膨胀查询分别按表或索引的总字节数从大到小排序，各返回最多 64 行。行数上限约束输出规模，计算和排序仍可能耗时。
 - 等待事件采样依赖扩展，并可能产生随负载变化的维度。

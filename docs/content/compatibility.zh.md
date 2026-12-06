@@ -15,7 +15,7 @@ categories: [参考]
 |:---|:---|:---|
 | PostgreSQL 10-18 | 默认支持 | `pg_exporter.yml` / `config/` |
 | PostgreSQL 19 | 已包含版本专用分支 | 默认配置；在实际服务器构建上检查查询结果 |
-| PostgreSQL 9.1–9.6 | 旧版采集器 | [v1.6.1 源码标签中的 `legacy/pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml) |
+| PostgreSQL 9.1–9.6 | 旧版采集器 | [v1.6.1 源码标签中的 `legacy/pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.6.1/legacy/pg_exporter.yml)（[`main` 分支](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml)另含待发布 v1.7.0 的 OID 消歧与 PgBouncer 1.26+ 登录统计） |
 | PostgreSQL 9.0 及更早版本 | 不支持 | — |
 | PgBouncer 1.8+ | 按版本选择采集器 | `0910`-`0940` 采集器文件；连接管理数据库 |
 {.full-width .wide .expand}
@@ -30,9 +30,25 @@ v1.6.0 发布基线已以非超级用户通过 PostgreSQL 9.2–9.6（legacy 配
 
 v1.6.1 维护版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、模块与生成配置一致性门禁、六平台交叉编译、RPM／DEB 软件包安装与校验和验证（Debian 12 与 Rocky Linux 9）、公开多架构 Docker 镜像的 CA／TLS／文件内容与流复制主库抓取验证，以及非超级用户 `monitor` 在 PostgreSQL 9.1–9.6（`legacy/pg_exporter.yml`）、PostgreSQL 10–18 与 19 RC1 主库（默认 `pg_exporter.yml`）、PostgreSQL 18 与 19 RC1 物理流复制备库及 PgBouncer 1.26.1 上的实机矩阵验收（全部零查询报错）。Windows、Linux ppc64le 与 Intel macOS 制品仅做构建与校验和检查，没有实际运行验收。CI 检查与发布时的实机验收分别列在 [v1.6.1 发布注记](/zh/release/v1.6.1/#verification-scope)中。
 
+`main` 分支上的 **v1.7.0（待发布）** 候选版新增 `golangci-lint`、AST 架构守卫、撤销 `pg_index`／`pg_sequence`／`pg_extension` 目录权限的 Docker CI 抓取验证，并完成非超级用户 `monitor` 在 PostgreSQL 9.1–9.6（`legacy/pg_exporter.yml`）、PostgreSQL 10–19.0 主库、PostgreSQL 18 与 19 流复制备库以及 PgBouncer 1.8 至 1.26.1 上的实机验收。正式打标与发布制品尚待完成。
+
 ## 指标、仪表盘与告警兼容性 {#metric-compatibility}
 
 升级 Exporter 和升级 PostgreSQL 大版本，可能改变指标契约的不同部分。以下对照以 [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config)、[`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config)、[`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config) 与 [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config) 标签中的内置 SQL 采集器为准，包含各列的 `rename` 映射；列出的是实际导出的指标名，不只是 PostgreSQL 视图列名或 YAML 文件名。自定义采集器与业务告警规则仍需单独检查。
+
+### Exporter v1.6.1 → v1.7.0（待发布） {#exporter-170-metrics}
+
+既有 PostgreSQL 指标名、标签键、类型、直方图分桶、命令行参数与 HTTP 路由均无删除或改名。`main` 上的默认配置包含 **58 个 YAML 文件、97 个分支、59 个命名空间和 462 个去重指标定义**（legacy 配置为 **39 个文件、61 个分支、38 个命名空间、299 个指标定义**）：
+
+| 接口／指标 | 变化 | 升级处理 |
+|:---|:---|:---|
+| `pgbouncer_stat_total_client_login_count`、`pgbouncer_stat_avg_client_login_count` | `pgbouncer_stat_126`（`min_version: 12600`）新增按 `datname` 标记的 Counter 与 Gauge；`pgbouncer_stat_124` 补上 `max_version: 12600` | 更新 YAML；自定义 PgBouncer 配置需同时合入 `126` 分支与 `124` 的版本上限 |
+| PgBouncer 1.8 `SHOW VERSION` | 识别两段式版本号（`1.8` → `10800`），修复 `/metrics` 返回 HTTP 500 | 升级二进制 |
+| `pg_table_*`、`pg_index_*`、`pg_seq_*` | 改经 PostgreSQL 标准统计视图读取，无需直接访问 `pg_index` 或 `pg_sequence`；Top-256／512／128 截点按升序 OID 消歧；无权限序列的 `pg_seq_last_value` 输出 `NaN` 并保留块读写计数 | 更新 YAML；并列边界对象将按 OID 稳定选取，需要读取 `last_value` 时为监控角色授予序列 `USAGE` 或 `SELECT` |
+| PostgreSQL 连接与预检 | 建连启动即发送 `lib/pq` 解析出的 `application_name`（默认 `pg_exporter`）；`postgresPrecheck` 合并为 1 次往返（子库跳过 `pg_database`）；连接池寿命在 `10m`–`12m` 间按 DSN 错峰 | 升级二进制；需自定义会话名时在 URL 设置 `application_name` 或配置 `PGAPPNAME` |
+| 自动发现多库调度 | 最多 4 个外围子库并发采集（每库 `MaxConn = 1`）；主库单库局部错误保留已发现子库继续采集，仅全主机拨号失败或 `57P03` 时跳过子库 | 自动发现 3 个及以上数据库时，将监控角色 `CONNECTION LIMIT` 设为至少 **7**（主池 `3` + 并发子库 `4`） |
+| `/metrics`、`--web.config.file` 与配置目录 | 可选请求 `Accept: text/plain; version=1.0.0`（默认 `0.0.4`）；`rate_limit` 下次请求即生效；支持 `.yml`/`.yaml` 目录符号链接并跳过环路；同优先级分支按分支名排序 | 按需使用；嵌入内部包 `pg_exporter/exporter` 的 Go 代码需适配终态 `Close()` 与实例级 `Reload()` |
+{.full-width .wide .expand}
 
 ### Exporter v1.6.0 → v1.6.1 {#exporter-161-metrics}
 

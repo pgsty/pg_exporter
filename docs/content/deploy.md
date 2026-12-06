@@ -63,11 +63,11 @@ To use a URL file, clear `PG_EXPORTER_URL` and `PGURL`, and omit `--url`. For a 
 ### Create the Monitoring User {#create-the-monitoring-user}
 
 ```sql
-CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 5;
+CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 10;
 GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 ```
 
-On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. The main PostgreSQL pool allows up to three connections and each additional database one. Size the role’s connection limit for all exporters using the account and grant `CONNECT` on each monitored database. [Database permissions](/security/#use-a-dedicated-database-role)
+On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. The main PostgreSQL pool allows up to three connections and each additional database one; **in v1.7.0 (unreleased)**, up to four discovered databases collect concurrently (up to seven sessions at once per exporter, recycled across a staggered 10–12 minute lifetime). Size the role’s connection limit for all exporters using the account and grant `CONNECT` on each monitored database. [Database permissions](/security/#use-a-dedicated-database-role)
 
 ### Manage Passwords with .pgpass {#manage-passwords-with-pgpass}
 
@@ -93,7 +93,7 @@ export PG_EXPORTER_URL='postgres://monitor@db.example.com:5432/postgres?sslmode=
 
 ### Protecting the HTTP Port {#protecting-the-http-port}
 
-Beyond `/metrics`, the `/reload`, `/explain`, and `/stat` management endpoints let anyone with port access read configuration and runtime state, or trigger reloads. If the exporter is reachable from a shared network, enable TLS / Basic Auth via `--web.config.file` ([exporter-toolkit web configuration](https://github.com/prometheus/exporter-toolkit/blob/v0.20.0/docs/web-configuration.md)), or restrict access at the firewall / reverse-proxy layer.
+Beyond `/metrics`, the `/reload`, `/explain`, and `/stat` management endpoints let anyone with port access read configuration and runtime state, or trigger reloads. If the exporter is reachable from a shared network, enable TLS / Basic Auth via `--web.config.file` ([exporter-toolkit web configuration](https://github.com/prometheus/exporter-toolkit/blob/v0.21.0/docs/web-configuration.md)), or restrict access at the firewall / reverse-proxy layer.
 
 ## Systemd Deployment (RPM/DEB packages) {#systemd-deployment-rpmdeb-packages}
 
@@ -114,7 +114,7 @@ Check that the metrics include `pg_up 1`. To follow new log entries, run `sudo j
 
 | What changed | Command |
 |:---|:---|
-| Collector YAML | `sudo systemctl reload pg_exporter` (v1.6.1 unit) or [`POST /reload`](/api/#get-reload--post-reload) |
+| Collector YAML | `sudo systemctl reload pg_exporter` (since v1.6.1) or [`POST /reload`](/api/#get-reload--post-reload) |
 | Binary, environment file, or connection URL secret | `sudo systemctl restart pg_exporter` |
 | Unit or drop-in | `sudo systemctl daemon-reload`, then `sudo systemctl restart pg_exporter` |
 

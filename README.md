@@ -6,7 +6,7 @@
 
 [![Website: exp.pgsty.com](https://img.shields.io/badge/website-exp.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://exp.pgsty.com)
 [![DockerHub: pgsty/pg_exporter](https://img.shields.io/badge/docker-pgsty/pg_exporter-slategray?style=flat&logo=docker&logoColor=white)](https://hub.docker.com/r/pgsty/pg_exporter)
-[![Version: 1.6.1](https://img.shields.io/badge/version-1.6.1-slategray?style=flat&logo=cilium&logoColor=white)](https://github.com/pgsty/pg_exporter/releases/tag/v1.6.1)
+[![Version: 1.7.0](https://img.shields.io/badge/version-1.7.0-slategray?style=flat&logo=cilium&logoColor=white)](https://github.com/pgsty/pg_exporter/releases/tag/v1.7.0)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pg_exporter?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pg_exporter/blob/main/LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/pgsty/pg_exporter?style=flat&logo=github&logoColor=black&color=slategray)](https://star-history.com/#pgsty/pg_exporter&Date)
 [![Go Report Card](https://goreportcard.com/badge/github.com/pgsty/pg_exporter)](https://goreportcard.com/report/github.com/pgsty/pg_exporter)
@@ -38,7 +38,7 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 ## Features
 
 - **Highly Customizable**: Define almost all metrics through declarative YAML configs
-- **Version Coverage**: PostgreSQL 10–18 and 19 RC1 verified with the regular configuration; PostgreSQL 9.1–9.6 with the legacy configuration; PgBouncer verified through 1.26.1
+- **Version Coverage**: PostgreSQL 10–19.0 verified with the regular configuration; PostgreSQL 9.1–9.6 with the legacy configuration; PgBouncer verified through 1.26.1
 - **Fine-grained Control**: Configure timeout, caching, skip conditions, and fatality per collector
 - **Dynamic Planning**: Define multiple query branches based on different conditions
 - **Self-monitoring**: Rich metrics about pg_exporter [itself](https://demo.pigsty.io/d/pgsql-exporter) for complete observability
@@ -50,16 +50,17 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 > Legacy support for PostgreSQL 9.1–9.6 is maintained separately in [`legacy/`](legacy/) (historical support, not bundled in release packages).
 
-### v1.7.0 (unreleased)
+### v1.7.0
 
-Tested with **Go 1.27.4**.
+Built with **Go 1.27.4**:
 
 - v1.7.0 supports the CLI flags, HTTP routes, metric names and labels from v1.6.1. Startup and reload follow `.yml` and `.yaml` symlinks to collector directories.
 - `/metrics` serves Prometheus text format 1.0.0 when requested explicitly. The default text format is 0.0.4. Edits to `rate_limit` in `--web.config.file` take effect on the next request.
 - With the updated collector YAML, PgBouncer 1.26+ exposes `pgbouncer_stat_total_client_login_count` (successful logins) and `pgbouncer_stat_avg_client_login_count` (logins per second over the last statistics period). Both carry the `datname` label.
 - Fix `/metrics` returning HTTP 500 on PgBouncer 1.8 by recognizing its two-part version number.
-- Every PostgreSQL pool connection starts with the application name resolved by `lib/pq`, defaulting to `pg_exporter` when empty. This saves one SQL round trip per precheck.
-- A main database catalog error leaves previously discovered databases collecting. The bundled table, index, and sequence collectors support restricted access to `pg_index` and `pg_sequence` and use OID order to break sampling ties.
+- Every PostgreSQL pool connection starts with the application name resolved by `lib/pq`, defaulting to `pg_exporter` when empty, and folds `server_version_num` into the metadata `SELECT` so each PostgreSQL precheck takes one SQL round trip under a single `--connect-timeout` budget. Auto-discovered peripheral servers omit the `pg_database` subquery, and pool `connMaxLifeTime` staggers across `10m`–`12m` per DSN instead of reconnecting every minute.
+- Up to four auto-discovered databases collect concurrently after the main database finishes. Database-local failures on the main target (such as revoked catalog ACLs, login errors, metadata timeouts, or fatal collectors) leave previously discovered databases collecting, while shared-endpoint dial failures and `57P03` (`cannot_connect_now`) across all configured hosts skip peripheral databases for that pass.
+- The bundled table, index, and sequence collectors read PostgreSQL statistics views rather than `pg_index` or `pg_sequence` directly, break Top-N sampling ties by ascending OID, and publish `NaN` for `pg_seq_last_value` while keeping I/O counters when a sequence lacks `USAGE` / `SELECT` privilege.
 - SQL collectors resolve result columns once per query execution and log each missing scalar column once.
 - `pg_exporter/exporter` is an application-internal package whose Go API can change in minor releases. Use `(*Exporter).Reload()` to reload an exporter, `(*Exporter).ReloadFunc` as its HTTP reload handler, and `SetLogger()` to configure package logging atomically.
 - Removed package globals and helpers include `PgExporter`, `ReloadLock`, `Logger`, package-level `Reload` / `ReloadFunc` / `TitleFunc`, `PostgresPrecheck`, `PgbouncerPrecheck`, `ParseArgs`, `GetPGURL`, `RetrievePGURL`, `GetConfig`, and `DryRun`. `Run()` resolves the target URL in order from `--url`, `PG_EXPORTER_URL`, `PGURL`, `PG_EXPORTER_URL_FILE`, then the local default. It checks `--config` before `PG_EXPORTER_CONFIG` and the default config paths. Embedders pass an explicit DSN and use `WithConfig` or `WithConfigReader`.
@@ -67,6 +68,7 @@ Tested with **Go 1.27.4**.
 - `(*Server).ResetQueries` replaces a server's queries and schedules replanning on its next scrape. `(*Column).EffectiveName` returns `Rename` when set and `Name` otherwise. `(*Query).MetricFullName` combines the query name with that effective name to form the metric base name.
 - Go-level behavior changes: `(*Exporter).Close()` is terminal (later `Collect` emits nothing, `Reload` returns an error, and `CreateServer` / `RemoveServer` are no-ops), `(*Server).Close()` is likewise terminal (later `Check` / `Collect` cannot reopen a database pool), and stopping health probing cancels an in-flight probe without publishing its result. `Server.Plan`, `ResetStats`, `Name`, `Error`, and `Compatible` now take the server lock and wait for an in-flight scrape of that server.
 - Config directories skip, with a warning, any symlink that leads back into a directory already being loaded, instead of recursing through the cycle. Queries with equal priority are planned, printed by `--dry-run`, and shown on `/explain` in branch-name order rather than map order.
+- See the [**v1.7.0 release notes**](https://exp.pgsty.com/release/v1.7.0/) for changes and upgrade steps. Authoritative manuals and design records live at [**exp.pgsty.com**](https://exp.pgsty.com/).
 
 ### v1.6.1
 
@@ -351,7 +353,7 @@ Current `pg_exporter` ships 58 collector definition files in [`config/`](config/
 
 > #### Note
 >
-> Mainline configuration (`pg_exporter.yml` / `config/`): PostgreSQL 10–18, with PostgreSQL 19 branches verified against 19 RC1.
+> Mainline configuration (`pg_exporter.yml` / `config/`): PostgreSQL 10–19 (verified through PostgreSQL 19.0).
 >
 > Legacy historical support for EOL PostgreSQL 9.1–9.6 is maintained separately on `main` in [`legacy/pg_exporter.yml`](legacy/pg_exporter.yml) and is not part of mainline feature development or release packages.
 

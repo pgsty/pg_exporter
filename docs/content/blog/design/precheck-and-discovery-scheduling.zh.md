@@ -25,7 +25,7 @@ summary: "v1.7.0 候选版采用单往返预检、连接错峰回收和最多四
 
 ## 决策 {#decisions}
 
-### 1. 预检合为单往返，子库免查 `pg_database`
+### 1. 预检合为单往返，子库免查 `pg_database` {#single-rtt-precheck}
 
 `postgresPrecheck` 将 `pg_catalog.current_setting('server_version_num')::int` 并入元数据查询，与 `current_catalog`、`current_user`、`pg_catalog.pg_is_in_recovery()`、`pg_namespace` 和 `pg_extension` 一次取回。
 
@@ -38,7 +38,7 @@ summary: "v1.7.0 候选版采用单往返预检、连接错峰回收和最多四
 - 预检失败（例如监控角色被撤销 `pg_extension` 权限报 `42501`）时，`s.UP` 置为 `false`，`s.Version` 与 `s.Planned` 保持原值（首次失败时仍为 `0` 和 `false`），不再在失败的首次预检中发布新版本号。
 - `pg_catalog.current_setting('server_version_num')::int` 兼容 PostgreSQL 9.1–19 及 PgBouncer session/transaction 转发业务库。PgBouncer 管理库预检（`SHOW VERSION;`）保持不变。
 
-### 2. 连接寿命延长至 10–12 分钟并错峰抖动
+### 2. 连接寿命延长至 10–12 分钟并错峰抖动 {#staggered-connection-lifetime}
 
 `connMaxLifeTime` 从 `1m` 提高到 `10m`，并按 DSN 的 FNV-64a 哈希附加 `[0, 2m)` 范围内的确定性抖动（`connLifetime()`）。
 
@@ -46,13 +46,13 @@ summary: "v1.7.0 候选版采用单往返预检、连接错峰回收和最多四
 - 300 秒 TTL 的 `pg_table_size` 得以命中热后端，同时 10–12 分钟回收仍可限制 PostgreSQL 后端 `CacheMemoryContext` 增长并及时适配 DNS/VIP 切流。
 - 在一次性 PostgreSQL 18.7（2,000 张表、4,000 个索引）上实测，热后端使 `pg_table_size` 的 shared buffer 命中从冷连接的 **127,808（168.7 ms）** 降至 **279（109.4 ms）**。
 
-### 3. 将故障限制在受影响的数据库
+### 3. 将故障限制在受影响的数据库 {#database-local-failures}
 
 导出器保留主连接库上次成功预检时发现的数据库列表。如果主连接库失去对 `pg_extension` 等目录的读取权限（`42501`），本轮报告 `pg_up 0`，已发现的子库仍各自预检并采集。单库登录失败、元数据查询超时和主库 fatal 采集器失败也适用这一规则。新建的数据库在主库下次预检成功时加入列表。启动后首次发现成功前，子库列表为空。
 
 如果主库预检在拨号阶段就无法连接公共端点，或 PostgreSQL 报告当前无法接受连接（`57P03`），本轮跳过其余数据库。对于多主机 DSN，驱动报告的每个主机错误都要满足此条件。请求取消时照常停止排队工作。判断直接使用预检错误，采集路径无需额外探测。
 
-### 4. 自动发现子库 4 并发受控采集
+### 4. 自动发现子库 4 并发受控采集 {#bounded-concurrency}
 
 `Exporter.collectPeripheralServers` 以固定上限 **4**（`peripheralScrapeConcurrency = 4`）并发采集自动发现子库。
 
@@ -61,7 +61,7 @@ summary: "v1.7.0 候选版采用单往返预检、连接错峰回收和最多四
 - 单库内部先执行 fatal 采集器，各组内均按 `(Priority, Branch)` 顺序串行执行。
 - 请求取消或预算到期后，worker 不再领取队列中的后续子库；已启动的最多 4 个子库沿用既有[采集生命周期](/zh/design/scrape-lifetime/)规则：已开始的正数 `timeout` 采集器在其自身期限内完成并缓存，负数 `timeout` 采集器随请求取消。
 
-### 5. 目录权限与稳定采样
+### 5. 目录权限与稳定采样 {#catalog-permissions}
 
 主配置通过 PostgreSQL 统计视图采集表、索引和序列指标。此前直接查询 `pg_index` 或 `pg_sequence`，会让收紧目录授权的安装丢失原本可读的指标。表采集器先按页数取前 256 张表，再按 OID 读取各表统计。索引按已读取的索引条目数取前 512 个。两者在排名相同时均按 OID 升序选取，因此升级时恰好卡在截点的并列对象可能更换。序列按 OID 升序取前 128 个。监控角色有序列的 `USAGE` 或 `SELECT` 权限时可以读取其值。两项权限都缺少时，序列值为 `NaN`，I/O 计数仍然上报。
 

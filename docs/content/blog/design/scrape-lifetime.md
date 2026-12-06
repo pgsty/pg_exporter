@@ -2,7 +2,7 @@
 title: "Bounded SQL Scrapes and Client Cancellation"
 linkTitle: "Scrape Lifetime"
 date: "2026-11-09T00:00:00+08:00"
-lastmod: "2026-11-09T00:00:00+08:00"
+lastmod: "2026-12-06T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, Reliability]

@@ -25,7 +25,7 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
 
 ## Decisions {#decisions}
 
-### 1. Single-RTT precheck and forked-DB metadata narrowing
+### 1. Single-RTT precheck and forked-DB metadata narrowing {#single-rtt-precheck}
 
 `postgresPrecheck` now reads `pg_catalog.current_setting('server_version_num')::int` in the same `SELECT` as `current_catalog`, `current_user`, `pg_catalog.pg_is_in_recovery()`, `pg_namespace`, and `pg_extension`.
 
@@ -38,7 +38,7 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
 - If the precheck fails (for example, `42501` when `pg_extension` access is revoked), `s.UP` is set to `false` and `s.Version` and `s.Planned` keep their previous values (`0` and `false` on a first failed check). The exporter no longer publishes a newly fetched `pg_version` from a failed initial precheck.
 - `pg_catalog.current_setting('server_version_num')::int` is supported across PostgreSQL 9.1–19 and PgBouncer session/transaction forwarded databases. PgBouncer admin precheck (`SHOW VERSION;`) is unchanged.
 
-### 2. Staggered 10–12 minute connection lifetime
+### 2. Staggered 10–12 minute connection lifetime {#staggered-connection-lifetime}
 
 `connMaxLifeTime` increases from `1m` to `10m`, plus a deterministic FNV-64a per-DSN jitter in `[0, 2m)` (`connLifetime()`).
 
@@ -46,13 +46,13 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
 - Connections stay warm across 300-second collectors such as `pg_table_size`, while still recycling every 10–12 minutes to bound PostgreSQL backend `CacheMemoryContext` growth and pick up graceful DNS/VIP updates.
 - On a disposable PostgreSQL 18.7 instance with 2,000 tables and 4,000 indexes, keeping the backend warm cut `pg_table_size` shared buffer hits from **127,808 (168.7 ms)** on a cold backend to **279 (109.4 ms)** on a warm backend.
 
-### 3. Keep failures within the affected database
+### 3. Keep failures within the affected database {#database-local-failures}
 
 Discovery keeps the database list from the last successful main precheck. If the main database loses access to a catalog such as `pg_extension` (`42501`), the main scrape reports `pg_up 0`. Previously discovered databases still get their own prechecks and collectors. The same rule applies to a database-specific login error, a metadata query timeout, or a fatal collector error. Newly created databases join the list on the next successful precheck. At startup the list is empty until discovery first succeeds.
 
 The exporter skips the remaining databases for the pass if the main precheck failed to dial the shared endpoint or PostgreSQL reported that it cannot accept connections (`57P03`). On a multi-host DSN, every reported host failure must meet that condition. A canceled request stops queued work as usual. This decision uses the precheck error and adds no probe to the scrape path.
 
-### 4. Bounded concurrency (4) for auto-discovered databases
+### 4. Bounded concurrency (4) for auto-discovered databases {#bounded-concurrency}
 
 `Exporter.collectPeripheralServers` scrapes auto-discovered databases with a fixed worker bound of **4** (`peripheralScrapeConcurrency = 4`).
 
@@ -61,7 +61,7 @@ The exporter skips the remaining databases for the pass if the main precheck fai
 - Within each database, fatal collectors run first. Each group runs serially in deterministic `(Priority, Branch)` order.
 - Under request cancellation or budget expiry, workers stop picking up queued databases immediately. Up to 4 already-started peripheral databases obey the existing [scrape lifetime](/design/scrape-lifetime/) rule: a started positive-timeout collector finishes within its own deadline and caches its result, while a negative-timeout collector cancels with the request.
 
-### 5. Catalog permissions and stable sampling
+### 5. Catalog permissions and stable sampling {#catalog-permissions}
 
 The main configuration reads PostgreSQL statistics views for table, index, and sequence metrics. Direct reads of `pg_index` or `pg_sequence` made otherwise readable metrics disappear on installations with restricted catalog grants. Table statistics are looked up by OID after selecting the 256 tables with the most pages. The 512 indexes with the most entries read use the same ascending OID tie-breaker. At upgrade, ties at either cutoff can change which objects appear. Sequences are sampled in OID order up to the existing limit of 128. The role needs `USAGE` or `SELECT` on a sequence to read its last value. Without either, the exporter publishes `NaN` for that value and still reports its I/O counters.
 

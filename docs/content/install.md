@@ -126,6 +126,6 @@ curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.6.1/legacy/pg_e
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
 
-The legacy bundles in source tags v1.2.0 through v1.6.0 contain a table-size query that can fail on PostgreSQL 9.1 with `could not open relation with OID 0` for tables without TOAST storage. This drops that collector’s `pg_table_size_*` samples. The v1.6.1 source tag includes the fix. Binary archives and RPM/DEB packages ship only the default PostgreSQL 10+ config.
+The legacy bundles in source tags v1.2.0 through v1.6.0 contain a table-size query that can fail on PostgreSQL 9.1 with `could not open relation with OID 0` for tables without TOAST storage. This drops that collector’s `pg_table_size_*` samples. The v1.6.1 source tag includes the fix, and [`legacy/pg_exporter.yml` on `main`](https://github.com/pgsty/pg_exporter/blob/main/legacy/pg_exporter.yml) adds the v1.7.0 (unreleased) OID tie-breakers and PgBouncer 1.26+ statistics branch. Binary archives and RPM/DEB packages ship only the default PostgreSQL 10+ config.
 
 The bundled PgBouncer collectors require 1.8 or later. See [Compatibility](/compatibility/) for version selection, architectures, and collector prerequisites.

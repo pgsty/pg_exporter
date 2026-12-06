@@ -9,18 +9,18 @@ categories: [指南]
 
 PG Exporter 将 SQL 和指标定义放在 YAML 中，由 Go 运行时加载定义、采集结果并提供 HTTP 服务。修改功能时，先确定行为由哪一层负责。
 
-用户手册以稳定版 **v{{< param version >}}** 为准。独立的 `snort` 开发分支包含实验性的 Composite、Patroni、pgBackRest 和 PostgreSQL 日志功能，`main` 与 v1.6.1 不包含这些功能，其约定与状态见[设计归档](/zh/design/)。
+用户手册以稳定版 **v{{< param version >}}** 为准。独立的 `snort` 开发分支包含实验性的 Composite、Patroni、pgBackRest 和 PostgreSQL 日志功能，`main` 与稳定发布版不包含这些功能，其约定与状态见[设计归档](/zh/design/)。
 
 ## 仓库结构 {#repository-layout}
 
 | 路径 | 用途 |
 |:---|:---|
-| `exporter/` | CLI 解析、URL/配置加载、规划、执行、指标、健康状态、HTTP Handler 与测试 |
+| `exporter/` | 应用内部 Go 包（`cli.go`、`config.go`、`schema.go`、`pgurl.go`、`exporter.go`、`server.go`、`collector.go`、`histogram.go`、`convert.go`、`metrics.go`、`health.go`、`http.go`、`log.go`，以及 `arch_test.go` 中的 AST 架构守卫） |
 | `config/` | 面向 PostgreSQL 10–19 与 PgBouncer 的 57 个采集器文件和 1 个配置参考文件 |
 | `pg_exporter.yml` | 生成的默认单体配置（`make conf`） |
 | `legacy/config/` | PostgreSQL 9.1-9.6 采集器定义 |
 | `legacy/pg_exporter.yml` | 生成的 Legacy 单体配置（`make conf9`） |
-| [设计归档](/zh/design/) | 权威设计理由、被否决方案、不变量与带日期的发布边界 |
+| `docs/` | 基于 Hugo + OINK 的双语文档站点（`exp.pgsty.com`），包含使用手册、[设计归档](/zh/design/)与发布注记 |
 | `monitor/` | Grafana 仪表盘与数据库初始化辅助脚本 |
 | `package/` | systemd 环境/单元文件与软件包脚本 |
 | `.goreleaser.yml` | 跨平台压缩包、RPM/DEB、校验和、Docker 镜像与 GitHub Release |
@@ -43,6 +43,13 @@ make build
 修改代码前，先选择源代码版本，再运行 `git status --short --branch` 确认当前分支和本地改动。
 
 ## 改动前后运行测试 {#test-before-and-after-a-change}
+
+```bash
+make check    # 依次检查 go mod tidy -diff、生成配置一致性、-race、go1.21 mux 与 go vet
+make lint     # 运行 golangci-lint（配置文件 .golangci.yml）
+```
+
+也可直接分步运行 Go 检查命令：
 
 ```bash
 go mod tidy -diff
@@ -132,28 +139,22 @@ GoReleaser 会生成：
 - amd64/arm64 Docker 镜像与多架构 Manifest；
 - 对应标签的 GitHub Release。
 
-打标签前，对齐 `exporter.Version`、Makefile 版本、软件包元数据和发布文档。发布工作流完成后，核验压缩包和软件包校验和、容器清单、二进制构建提交。随后更新本站 `params.version`、下载校验和、落地页版本数据、手册及相关设计记录。
+打标签前，对齐 `exporter.Version`、Makefile 版本、`Dockerfile`（`ARG VERSION=`）、独立打包配置 `package/nfpm-*.yaml`（由 `TestArchVersionSingleSourceOfTruth` 统一校验）以及发布文档。发布工作流完成后，核验压缩包和软件包校验和、容器清单、二进制构建提交。随后更新本站 `params.version`、下载校验和、落地页版本数据、手册及相关设计记录。
 
 本地快照构建用于检查打包，不会发布版本。带标签产物通过发布工作流交付；部署后另行验证实际安装的版本。
 
 ## 文档工作流 {#documentation-workflow}
 
-本站使用 Hugo 和 [OINK 主题](https://github.com/pgsty/oink)。英文（`.md`）与中文（`.zh.md`）页面成对维护。[v1.6.1 源码标签](https://github.com/pgsty/pg_exporter/tree/v1.6.1) 发布时，还没有整合后的 `docs/` 目录。
+本站源码位于仓库内的 `docs/` 目录（通过 `docs/go.mod` 作为独立 Go 子模块边界），使用 Hugo Extended 和 [OINK 主题](https://github.com/pgsty/oink)。英文（`.md`）与中文（`.zh.md`）页面成对维护。注意 [v1.6.1 源码标签](https://github.com/pgsty/pg_exporter/tree/v1.6.1) 发布时，`docs/` 尚未合入主仓库 `main`。
 
-若产品工作树中有 `docs/hugo.yaml`，在 `docs/content/` 中编辑手册和发布注记，再从产品仓库根目录运行：
-
-```bash
-make docs-serve   # 本地预览
-make docs-check   # 校验 Hugo 模块并构建两种语言的站点
-```
-
-公开站点由伴生仓库构建。单独检出文档时，可直接运行：
+在 `docs/content/` 下编辑手册、设计记录和发布注记，并从仓库根目录运行：
 
 ```bash
-git clone https://github.com/pgsty/exp.pgsty.com.git
-make -C exp.pgsty.com check
+make docs-serve   # 本地生产模式预览
+make docs-build   # 清理并压缩构建到 docs/public
+make docs-check   # 校验 Hugo 模块并输出双语路径与多语言警告
 ```
 
-同时使用两个工作树时，将修订后的页面同步到伴生仓库 `content/` 下的对应路径。该仓库的 `make check` 还会检查 Markdown 和站内链接。请在两种语言的渲染页面中核对命令、表格和章节链接。
+提交前请在两种语言的渲染页面中核对命令、表格和章节链接。
 
-PG Exporter 源码采用 [Apache 2.0](https://github.com/pgsty/pg_exporter/blob/v1.6.1/LICENSE)，本站原创文档采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+PG Exporter 源码采用 [Apache 2.0](https://github.com/pgsty/pg_exporter/blob/main/LICENSE)，`docs/` 下的本站原创文档采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
