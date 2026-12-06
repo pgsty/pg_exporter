@@ -5,12 +5,25 @@ pg_index:
   name: pg_index
   desc: PostgreSQL index metrics
   query: |-
-    SELECT CURRENT_CATALOG AS datname, schemaname || '.' || indexrelname AS idxname, schemaname || '.' || relname AS relname ,indexrelid AS relid,
-        relpages, reltuples, idx_scan, idx_tup_read, idx_tup_fetch, idx_blks_read, idx_blks_hit
-    FROM pg_stat_user_indexes psui, LATERAL (SELECT idx_blks_read, idx_blks_hit FROM pg_statio_user_indexes psio WHERE psio.indexrelid = psui.indexrelid LIMIT 1) p2,
-        LATERAL (SELECT relpages,reltuples FROM pg_class c WHERE c.oid = psui.indexrelid LIMIT 1) p3
-    WHERE schemaname !~ '^pg_' AND schemaname !~ '^_' AND schemaname !~ '^timescaledb' AND schemaname !~ '^citus' AND schemaname !~ '^columnar' AND schemaname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
-    ORDER BY idx_tup_read DESC LIMIT 512;
+    SELECT CURRENT_CATALOG AS datname, t.nspname || '.' || i.relname AS idxname, t.nspname || '.' || t.relname AS relname,
+        t.indexrelid AS relid, i.relpages, i.reltuples,
+        pg_stat_get_numscans(t.indexrelid) AS idx_scan,
+        t.idx_tup_read,
+        pg_stat_get_tuples_fetched(t.indexrelid) AS idx_tup_fetch,
+        pg_stat_get_blocks_fetched(t.indexrelid) - pg_stat_get_blocks_hit(t.indexrelid) AS idx_blks_read,
+        pg_stat_get_blocks_hit(t.indexrelid) AS idx_blks_hit
+    FROM (
+        SELECT n.nspname, c.relname, x.indexrelid, pg_stat_get_tuples_returned(x.indexrelid) AS idx_tup_read
+        FROM pg_class c
+          JOIN pg_index x ON c.oid = x.indrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind = ANY (ARRAY['r','t','m'])
+          AND n.nspname !~ '^pg_' AND n.nspname !~ '^_' AND n.nspname !~ '^timescaledb' AND n.nspname !~ '^citus' AND n.nspname !~ '^columnar'
+          AND n.nspname NOT IN ('pg_catalog','information_schema','pg_toast','repack','monitor')
+        ORDER BY idx_tup_read DESC LIMIT 512
+    ) t
+    JOIN pg_class i ON i.oid = t.indexrelid
+    ORDER BY t.idx_tup_read DESC;
 
   ttl: 10
   timeout: 1
