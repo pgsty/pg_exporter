@@ -2,11 +2,11 @@
 title: "Bounded SQL Scrapes and Client Cancellation"
 linkTitle: "Scrape Lifetime"
 date: "2026-11-09T00:00:00+08:00"
-lastmod: "2026-12-06T00:00:00+08:00"
+lastmod: "2026-12-09T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, Reliability]
-summary: "v1.6.0: bounded waiting for two scrapers, request cancellation, and the existing failure-cache policy."
+summary: "How SQL collection responds to cancellation, and how the unreleased HTTP handler shares one pass among overlapping scrapers."
 ---
 
 > **Status:** Shipped in v1.6.0.<br>
@@ -14,7 +14,21 @@ summary: "v1.6.0: bounded waiting for two scrapers, request cancellation, and th
 > **Scope:** v1.6.0 at source `6bee809` on main, addressing [#116](https://github.com/pgsty/pg_exporter/issues/116). Not shipped in v1.5.0.<br>
 > **Delivery:** Tag v1.6.0 points to `6bee809`; the GitHub Release, versioned archives, RPM/DEB packages, and checksums are published. Source CI, artifact acceptance, and amd64/arm64 container TLS checks passed. Software publication does not establish production deployment or production-load verification. For the v1.7.0 update adding bounded peripheral database concurrency and unreachable short-circuiting, see [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/).
 
-## Decision {#decision}
+## Overlapping HTTP scrapes after v1.7.0 {#shared-scrapes}
+
+**Decision and verification date: 2026-12-09. Status: implemented locally, unreleased.** This amendment covers the HTTP metrics handler for PostgreSQL and PgBouncer, based on `main` at `6c5bfa3`. Merge, tag, package publication and production verification are pending.
+
+Seven synchronized scrapers can reach an exporter in the same millisecond. In v1.6.0 through v1.7.0 only two requests could enter. Increasing the limit alone let each admitted request repeat the database precheck and any uncached SQL. With a 120 ms uncached collector and a 350 ms request budget, five waves of seven requests produced only ten successful responses even with sixteen slots.
+
+Admit up to 32 HTTP requests per exporter, including waiting, encoding and writing. Requests arriving during a gather share its metric families or error. Each client negotiates its own format, compression and name filter. A gather error is logged once. The next request after collection completes starts a fresh pass, even if an older client is still writing. HTTP counters count requests and exporter scrape counters count database passes. Collector TTLs continue to apply between passes.
+
+Each reader has its own deadline. The shared pass has a 30-second budget from its start. Before admitting a database or collector, check for a live reader. When all readers leave or the pass budget expires, cancel prechecks and unbounded queries. A bounded collector already running finishes under its own timeout and can populate its cache. A new reader arriving during that cleanup waits within its own budget for a fresh pass. A short-lived first reader can therefore leave without interrupting other readers.
+
+The request bound leaves room for overlapping waves and slow writes while keeping the number of encoders and retained snapshots finite. There is no background refresh or cross-pass response cache. Using promhttp coalescing at the encoding stage would miss the database work and could keep a completed snapshot available to later requests until the last writer finishes.
+
+PostgreSQL 18.7 and PgBouncer 1.26.1 each returned 35 successful responses across five waves of seven clients using the bundled configuration. With a separate uncached 120 ms PostgreSQL query, all 35 requests succeeded under both 350 ms and 5 s reader budgets. PostgreSQL logged five executions in each run.
+
+## v1.6.0 decision {#decision}
 
 Queries previously derived their contexts from `context.Background()`, allowing work to continue after the metrics client disconnected. More HTTP requests could wait indefinitely for the exporter lock. Bound this work while preserving failure isolation and cache reuse.
 

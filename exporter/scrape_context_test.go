@@ -5,6 +5,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -353,120 +355,6 @@ func TestInterruptedFirstPrecheckDoesNotCountExporterError(t *testing.T) {
 	}
 }
 
-func TestTwoMetricsScrapersWaitAndReuseCache(t *testing.T) {
-	entered, release := make(chan struct{}, 1), make(chan struct{}, 1)
-	var calls atomic.Int32
-	server := contextTestServer(t, func(ctx context.Context, _ string) (driver.Rows, error) {
-		calls.Add(1)
-		entered <- struct{}{}
-		select {
-		case <-release:
-			return scalarRows(int64(7)), nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	})
-	collector := contextTestCollector(t, server, blockingCollector)
-	h := newMetricsHandler(&Exporter{server: server, disableIntro: true}, prometheus.NewRegistry())
-	for round := range 5 {
-		collector.lastScrape = time.Time{}
-		first, second := httptest.NewRecorder(), httptest.NewRecorder()
-		firstDone, secondDone := make(chan struct{}), make(chan struct{})
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		go func() {
-			h.ServeHTTP(first, httptest.NewRequest("GET", "/metrics", nil).WithContext(ctx))
-			close(firstDone)
-		}()
-		awaitTest(t, entered)
-		go func() {
-			h.ServeHTTP(second, httptest.NewRequest("GET", "/metrics", nil).WithContext(ctx))
-			close(secondDone)
-		}()
-		select {
-		case <-secondDone:
-			cancel()
-			awaitTest(t, firstDone)
-			t.Fatalf("second scraper rejected: %d", second.Code)
-		case <-time.After(20 * time.Millisecond):
-		}
-		release <- struct{}{}
-		awaitTest(t, firstDone)
-		awaitTest(t, secondDone)
-		cancel()
-		for _, w := range []*httptest.ResponseRecorder{first, second} {
-			if w.Code != 200 || !strings.Contains(w.Body.String(), "slow_value 7") {
-				t.Fatalf("dual scrape: %d %s", w.Code, w.Body.String())
-			}
-		}
-		if calls.Load() != int32(round+1) {
-			t.Fatalf("overlapping scrapers duplicated SQL: %d", calls.Load())
-		}
-	}
-}
-
-func TestMetricsWaitingCancellationAndAdmissionLimit(t *testing.T) {
-	entered, release := make(chan struct{}), make(chan struct{})
-	var calls atomic.Int32
-	server := contextTestServer(t, func(ctx context.Context, _ string) (driver.Rows, error) {
-		calls.Add(1)
-		close(entered)
-		select {
-		case <-release:
-			return scalarRows(int64(7)), nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	})
-	contextTestCollector(t, server, blockingCollector)
-	h := newMetricsHandler(&Exporter{server: server, disableIntro: true}, prometheus.NewRegistry())
-	firstCtx, cancelFirst := context.WithCancel(context.Background())
-	defer cancelFirst()
-	first, firstDone := httptest.NewRecorder(), make(chan struct{})
-	go func() {
-		h.ServeHTTP(first, httptest.NewRequest("GET", "/metrics", nil).WithContext(firstCtx))
-		close(firstDone)
-	}()
-	awaitTest(t, entered)
-	waitCtx, cancelWait := context.WithCancel(context.Background())
-	defer cancelWait()
-	waiter, waitDone := httptest.NewRecorder(), make(chan struct{})
-	go func() {
-		h.ServeHTTP(waiter, httptest.NewRequest("GET", "/metrics", nil).WithContext(waitCtx))
-		close(waitDone)
-	}()
-	select {
-	case <-waitDone:
-		t.Fatalf("waiter rejected: %d", waiter.Code)
-	case <-time.After(20 * time.Millisecond):
-	}
-	third := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "/metrics", nil)
-	r.Header.Set("X-Prometheus-Scrape-Timeout-Seconds", "1")
-	start := time.Now()
-	h.ServeHTTP(third, r)
-	if third.Code != 503 || time.Since(start) > 200*time.Millisecond {
-		t.Fatalf("full admission did not reject promptly: %d", third.Code)
-	}
-	cancelWait()
-	awaitTest(t, waitDone)
-	if waiter.Code != 503 || calls.Load() != 1 {
-		t.Fatalf("canceled waiter executed SQL: code=%d calls=%d", waiter.Code, calls.Load())
-	}
-	replacement, replacementDone := httptest.NewRecorder(), make(chan struct{})
-	go func() { h.ServeHTTP(replacement, httptest.NewRequest("GET", "/metrics", nil)); close(replacementDone) }()
-	select {
-	case <-replacementDone:
-		t.Fatalf("waiting slot leaked: %d", replacement.Code)
-	case <-time.After(20 * time.Millisecond):
-	}
-	close(release)
-	awaitTest(t, firstDone)
-	awaitTest(t, replacementDone)
-	if first.Code != 200 || replacement.Code != 200 || calls.Load() != 1 {
-		t.Fatalf("scrape after canceled waiter: %d %d calls=%d", first.Code, replacement.Code, calls.Load())
-	}
-}
-
 type blockedMetricsWriter struct {
 	*httptest.ResponseRecorder
 	entered, release chan struct{}
@@ -483,25 +371,33 @@ func (w *blockedMetricsWriter) Write(b []byte) (int, error) {
 
 func TestSlowMetricsResponseReleasesCollectionLock(t *testing.T) {
 	var calls atomic.Int32
-	server := contextTestServer(t, func(context.Context, string) (driver.Rows, error) { calls.Add(1); return scalarRows(int64(7)), nil })
+	server := contextTestServer(t, func(context.Context, string) (driver.Rows, error) {
+		return scalarRows(int64(calls.Add(1))), nil
+	})
 	contextTestCollector(t, server, blockingCollector)
-	exporter := &Exporter{server: server, disableIntro: true}
-	h := newMetricsHandler(exporter, prometheus.NewRegistry())
+	configPath := filepath.Join(t.TempDir(), "collectors.yml")
+	if err := os.WriteFile(configPath, []byte(strings.ReplaceAll(blockingCollector, "slow", "reloaded")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	e := &Exporter{server: server, configPath: configPath, disableIntro: true}
+	h := newHTTPServer(e, "/metrics", prometheus.NewRegistry(), nil).Handler
 	w := &blockedMetricsWriter{httptest.NewRecorder(), make(chan struct{}, 1), make(chan struct{})}
 	done := make(chan struct{})
 	go func() { h.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil)); close(done) }()
 	defer func() { close(w.release); awaitTest(t, done) }()
 	awaitTest(t, w.entered)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if err := exporter.lock.LockContext(ctx); err != nil {
-		t.Fatalf("slow response blocks reload/close: %v", err)
+	select {
+	case reload := <-startMetricsRequest(h, httptest.NewRequest("POST", "/reload", nil)):
+		if reload.Code != 200 {
+			t.Fatalf("reload: HTTP %d: %s", reload.Code, reload.Body)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow response blocked reload")
 	}
-	exporter.lock.Unlock()
 	second := httptest.NewRecorder()
 	h.ServeHTTP(second, httptest.NewRequest("GET", "/metrics", nil))
-	if second.Code != 200 || calls.Load() != 1 {
-		t.Fatalf("slow reader blocked cached scrape: %d SQL=%d", second.Code, calls.Load())
+	if second.Code != 200 || !strings.Contains(second.Body.String(), "reloaded_value 2\n") || calls.Load() != 2 {
+		t.Fatalf("post-reload scrape: HTTP %d, SQL=%d: %s", second.Code, calls.Load(), second.Body)
 	}
 }
 

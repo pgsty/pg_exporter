@@ -230,11 +230,12 @@ func TestArchSQLPoolEncapsulation(t *testing.T) {
 // at approved non-request boundaries and forbids context.TODO() in production code.
 func TestArchContextBackgroundBoundaries(t *testing.T) {
 	allowed := map[string]map[string]bool{
-		"exporter.go":  {"Exporter.Collect": true, "collectionLock.Lock": true},
-		"health.go":    {"healthMonitor.start": true},
-		"server.go":    {"Server.Check": true, "Server.ProbeHealth": true, "Server.Collect": true},
-		"collector.go": {"Collector.Collect": true},
-		"log.go":       {"logf": true},
+		"exporter.go":     {"Exporter.Collect": true, "collectionLock.Lock": true},
+		"health.go":       {"healthMonitor.start": true},
+		"scrape_round.go": {"scrapeRounds.wait": true}, // one shared budget, independent of each HTTP reader
+		"server.go":       {"Server.Check": true, "Server.ProbeHealth": true, "Server.Collect": true},
+		"collector.go":    {"Collector.Collect": true},
+		"log.go":          {"logf": true},
 	}
 
 	for _, pf := range parseProductionExporterFiles(t) {

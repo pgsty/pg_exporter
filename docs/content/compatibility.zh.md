@@ -36,6 +36,10 @@ v1.7.0 正式版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、`gol
 
 升级 Exporter 和升级 PostgreSQL 大版本，可能改变指标契约的不同部分。以下对照以 [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config)、[`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config)、[`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config)、[`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config) 与 [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config) 标签中的内置 SQL 采集器为准，包含各列的 `rename` 映射；列出的是实际导出的指标名，不只是 PostgreSQL 视图列名或 YAML 文件名。自定义采集器与业务告警规则仍需单独检查。
 
+### v1.7.0 之后的开发版（尚未发布） {#shared-scrapes}
+
+采集期间到达的指标请求共享一轮采集。每个 exporter 最多接纳 32 个 HTTP 请求，包含仍在写回的请求。`promhttp_metric_handler_requests_total` 按状态码统计 HTTP 响应，`pg_exporter_scrape_total_count` 统计实际采集轮次。v1.6.0 至 v1.7.0 的已发布软件包均有两个请求名额。[采集生命周期](/zh/design/scrape-lifetime/#shared-scrapes)
+
 ### Exporter v1.6.1 → v1.7.0 {#exporter-170-metrics}
 
 既有 PostgreSQL 指标名、标签键、类型、直方图分桶、命令行参数与 HTTP 路由均无删除或改名。v1.7.0 默认配置包含 **58 个 YAML 文件、97 个分支、59 个命名空间和 462 个去重指标定义**（legacy 配置为 **39 个文件、61 个分支、38 个命名空间、299 个指标定义**）：

@@ -15,7 +15,6 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
-	dto "github.com/prometheus/client_model/go"
 )
 
 const (
@@ -23,6 +22,7 @@ const (
 	httpReadTimeout       = 10 * time.Second
 	httpWriteTimeout      = 30 * time.Second
 	httpIdleTimeout       = 2 * time.Minute
+	maxMetricsRequests    = 32 // includes readers waiting, encoding or writing
 )
 
 // newHTTPServer builds the configured HTTP server with all exporter endpoints
@@ -57,11 +57,10 @@ func scrapeBudget(r *http.Request) time.Duration {
 	return httpWriteTimeout
 }
 
-// newMetricsHandler admits at most two requests (including waiters and slow
-// responses). SQL collection remains serial, while a second scraper waits
-// within its budget and reuses valid caches.
+// Concurrent readers share collection, then negotiate and write their own responses.
 func newMetricsHandler(e *Exporter, extra prometheus.Gatherer) http.Handler {
-	inFlight := make(chan struct{}, 2)
+	var rounds scrapeRounds
+	inFlight := make(chan struct{}, maxMetricsRequests)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if e == nil {
 			http.Error(w, "exporter unavailable", http.StatusServiceUnavailable)
@@ -76,28 +75,13 @@ func newMetricsHandler(e *Exporter, extra prometheus.Gatherer) http.Handler {
 			http.Error(w, "exporter busy; retry later", http.StatusServiceUnavailable)
 			return
 		}
-		families, err := gatherMetrics(ctx, e, extra)
-		if ctx.Err() != nil {
+		snapshot, err := rounds.wait(ctx, e, extra)
+		if err != nil || ctx.Err() != nil {
 			http.Error(w, "scrape canceled or timed out", http.StatusServiceUnavailable)
 			return
 		}
-		promhttp.HandlerFor(prometheus.GathererFunc(func() ([]*dto.MetricFamily, error) {
-			return families, err
-		}), promhttp.HandlerOpts{}).ServeHTTP(w, r)
+		snapshot.ServeHTTP(w, r)
 	})
-}
-
-func gatherMetrics(ctx context.Context, e *Exporter, extra prometheus.Gatherer) ([]*dto.MetricFamily, error) {
-	if err := e.lock.LockContext(ctx); err != nil {
-		return nil, err
-	}
-	defer e.lock.Unlock() // release before encoding or network writes
-	registry := prometheus.NewRegistry()
-	registry.MustRegister(requestCollector{Exporter: e, ctx: ctx})
-	if extra == nil {
-		return registry.Gather()
-	}
-	return (prometheus.Gatherers{extra, registry}).Gather()
 }
 
 // validateTelemetryPath verifies that path can register cleanly alongside all

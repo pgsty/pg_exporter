@@ -109,7 +109,7 @@ func (e *Exporter) Collect(ch chan<- prometheus.Metric) {
 	e.collect(context.Background(), ch)
 }
 
-// collect requires e.lock. HTTP callers pass their request context.
+// collect requires e.lock. HTTP scrapers share the active round's context.
 func (e *Exporter) collect(ctx context.Context, ch chan<- prometheus.Metric) {
 	if e == nil || e.closed || e.server == nil || ctx.Err() != nil {
 		return
