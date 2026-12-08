@@ -2,7 +2,7 @@
 title: "Target Identity and Consistent Health Responses"
 linkTitle: "Target State Contracts"
 date: "2026-10-23T00:00:00+08:00"
-lastmod: "2026-12-06T00:00:00+08:00"
+lastmod: "2026-12-09T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
@@ -26,7 +26,19 @@ When `PG_EXPORTER_URL_FILE` is selected, empty or whitespace-only contents must 
 
 ## Collector selection {#collector-selection}
 
-Successful metadata prechecks invalidate the query plan when username, schema membership, or extension membership changes, as they already do for version, database, and recovery state. Compare sets, not array order. The next collection rebuilds eligible collectors and their caches and resets query statistics through the existing planning path. Stable metadata retains the current plan and caches. This avoids requiring a manual reload after installing an extension without adding a poller or another metadata query.
+**v1.5.0 through v1.7.0.** Successful metadata prechecks invalidate the query plan when username, schema membership, or extension membership changes, as they already do for version, database, and recovery state. Compare sets, not array order. The next collection rebuilds eligible collectors and their caches and resets query statistics through the existing planning path. Stable metadata retains the current plan and caches. This avoids requiring a manual reload after installing an extension without adding a poller or another metadata query.
+
+### Preserve plans across unrelated catalog changes {#metadata-eligibility}
+
+**Decided and verified on 2026-12-09. Implemented locally, unreleased.** This amendment covers PostgreSQL main and discovered database prechecks after v1.7.0, based on `main` at `6c5bfa3`. Merge, tag, packaging, deployment and production verification are pending.
+
+Creating the first temporary table in a backend can add namespaces to `pg_namespace`. Previously, that alone could discard a five-minute collector result and reset its call count on the next scrape. The same could happen after an unrelated business schema or extension was added or removed.
+
+Each successful precheck still records the full schema and extension sets. When either set changes, evaluate the configured query branches against those facts using the planner’s existing eligibility rules. Keep the installed collectors, caches and query statistics if the same branches still qualify. If a branch becomes eligible or loses eligibility, rebuild the database’s plan. Two branches can have the same public metric name, so the comparison uses query definitions.
+
+Filtering temporary schema names would still let unrelated business schemas or extensions evict the cache. The eligibility check reuses the existing precheck and runs only when membership changes under a valid plan. Version, recovery state, database, user and configuration reload keep their existing invalidation rules.
+
+On PostgreSQL 18.7, the 300-second query ran once across seven scrapes that included creating a business schema, creating a first temporary table, installing and removing an unreferenced extension, and dropping the business schema. Its call count advanced from one to seven. Adding and removing a referenced schema or extension each rebuilt the plan, as did a configuration reload.
 
 ### PgBouncer 1.26 login statistics {#pgbouncer-login-stats}
 

@@ -478,10 +478,11 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 
 	newNamespaces := sliceToSet(namespaces)
 	newExtensions := sliceToSet(extensions)
-	if !maps.Equal(s.Namespaces, newNamespaces) || !maps.Equal(s.Extensions, newExtensions) {
-		s.Planned = false
-	}
+	metadataChanged := !maps.Equal(s.Namespaces, newNamespaces) || !maps.Equal(s.Extensions, newExtensions)
 	s.Namespaces, s.Extensions = newNamespaces, newExtensions
+	if s.Planned && metadataChanged {
+		s.Planned = s.planMatchesMetadataLocked()
+	}
 
 	if !discoverDatabases {
 		s.Databases = map[string]bool{datname: true}
@@ -529,6 +530,23 @@ func (s *Server) Plan(queries ...*Query) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	s.planLocked(queries...)
+}
+
+// Query definitions identify branches even when they export the same metric name.
+func (s *Server) planMatchesMetadataLocked() bool {
+	installed := make(map[*Query]bool, len(s.Collectors))
+	for _, collector := range s.Collectors {
+		installed[collector.Query] = true
+	}
+	for _, query := range s.queries {
+		if query == nil {
+			continue
+		}
+		if eligible, _ := s.compatibleLocked(query); eligible != installed[query] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) planLocked(queries ...*Query) {

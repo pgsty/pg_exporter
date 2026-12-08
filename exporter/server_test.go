@@ -314,6 +314,55 @@ func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 	}
 }
 
+func TestCatalogChangesPreserveCachedBranches(t *testing.T) {
+	old := makeGaugeQuery("same_name", 1, "schema:old")
+	next := makeGaugeQuery("same_name", 1, "schema:next")
+	old.Branch, next.Branch = "old", "next"
+	old.TTL, next.TTL = 300, 300
+	s := NewServer("postgres://monitor@localhost/postgres", WithQueries(map[string]*Query{"old": old, "next": next}))
+	var namespaces, extensions string
+	var sqlCalls int
+	s.db = openStubDB(t, stubDBOpts{query: func(_ context.Context, sql string) (driver.Rows, error) {
+		switch sql {
+		case postgresMetadataSQL:
+			return &stubRows{
+				columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
+				values:  [][]driver.Value{{int64(180007), "postgres", "monitor", false, "{postgres}", namespaces, extensions}},
+			}, nil
+		case old.SQL: // both branches use the same metric name and SQL
+			sqlCalls++
+			return &stubRows{columns: []string{"datname", "value"}, values: [][]driver.Value{{"postgres", int64(sqlCalls)}}}, nil
+		default:
+			return nil, fmt.Errorf("unexpected SQL: %s", sql)
+		}
+	}})
+	for _, step := range []struct {
+		namespaces string
+		extensions string
+		branch     string
+		sqlCalls   int
+		planCalls  float64
+	}{
+		{"{public,old}", "{plpgsql}", "old", 1, 1},
+		{"{public,old,business}", "{plpgsql}", "old", 1, 2},
+		{"{public,old,business,pg_temp_4}", "{plpgsql}", "old", 1, 3},
+		{"{public,old,business,pg_temp_4}", "{plpgsql,hstore}", "old", 1, 4},
+		{"{public,next}", "{plpgsql,hstore}", "next", 2, 1},
+		{"{next,public}", "{plpgsql}", "next", 2, 2},
+	} {
+		namespaces, extensions = step.namespaces, step.extensions
+		ch := make(chan prometheus.Metric, len(s.queries))
+		s.Collect(ch)
+		if len(s.Collectors) != 1 || s.Collectors[0].Branch != step.branch || len(ch) != 1 {
+			t.Fatalf("namespaces=%s extensions=%s: want one sample from branch %s", namespaces, extensions, step.branch)
+		}
+		if stat := s.queryStats["same_name"]; sqlCalls != step.sqlCalls || stat.totalCount != step.planCalls {
+			t.Fatalf("namespaces=%s extensions=%s: SQL calls=%d plan calls=%v, want %d/%v",
+				namespaces, extensions, sqlCalls, stat.totalCount, step.sqlCalls, step.planCalls)
+		}
+	}
+}
+
 func TestForkedPrecheckSkipsDatabaseList(t *testing.T) {
 	var seenQueries []string
 	version := int64(180007)
@@ -338,7 +387,9 @@ func TestForkedPrecheckSkipsDatabaseList(t *testing.T) {
 		},
 	})
 
-	s := NewServer("postgres://monitor@localhost/appdb", withForked(true))
+	s := NewServer("postgres://monitor@localhost/appdb", withForked(true), WithQueries(map[string]*Query{
+		"hist": makeGaugeQuery("hist", 1, "extension:hstore"),
+	}))
 	s.db = db
 	if err := s.Check(); err != nil {
 		t.Fatal(err)
@@ -354,7 +405,14 @@ func TestForkedPrecheckSkipsDatabaseList(t *testing.T) {
 	}
 	s.Plan()
 
-	extensions = "{plpgsql,hstore}"
+	extensions = "{plpgsql,unreferenced}"
+	if err := s.Check(); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Planned || !s.Extensions["unreferenced"] {
+		t.Fatalf("unreferenced extension caused replan: %v", s.Extensions)
+	}
+	extensions = "{plpgsql,unreferenced,hstore}"
 	if err := s.Check(); err != nil {
 		t.Fatal(err)
 	}

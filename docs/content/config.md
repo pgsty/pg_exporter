@@ -314,7 +314,7 @@ Version numbers follow PostgreSQL `server_version_num` rules:
 2. **Collect:** return a cached result while its TTL is valid. Otherwise, evaluate predicates and run the main SQL within the shared timeout. Convert the complete result to metrics before publishing it.
 3. **Handle failure:** a normal collector error omits its result and increments its query error count. A fatal collector error stops further collection on that database and marks that database scrape as failed. A failure on the main target also sets `pg_up` to 0. Other discovered databases can still be collected.
 
-Successful metadata prechecks also replan when the connected username, schema set, or extension set changes. New eligible collectors appear on the next scrape; removed dependencies stop selecting their collectors. Unchanged sets retain the plan and caches. Replanning resets query statistics and caches, as a reload does.
+Through v1.7.0, any change in schema or extension membership invalidates the database’s collector plan. In the unreleased development version, these changes trigger a rebuild only when a configured query branch gains or loses eligibility. Unrelated schema or extension changes preserve long-lived caches and query statistics. A version, database, username or recovery-state change, or a successful configuration reload, still invalidates the plan. Rebuilding resets that database’s collector caches and query statistics. [Collector selection](/design/target-state-contracts/#metadata-eligibility)
 
 ## Tag System {#tag-system}
 
