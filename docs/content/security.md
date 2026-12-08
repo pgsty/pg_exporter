@@ -44,7 +44,7 @@ It does not expose `subconninfo`. PostgreSQL 14+ needs no extra grant under the 
 
 Grant `CONNECT` on each monitored database if your cluster has revoked it from `PUBLIC`. Grant access to optional views, functions, and schemas as needed; the exporter does not require a superuser. Since v1.7.0, `pg_table`, `pg_index`, and `pg_seq` query PostgreSQL statistics views rather than `pg_index` or `pg_sequence` directly, and sequences without `USAGE` or `SELECT` privilege report `pg_seq_last_value` as `NaN` while retaining I/O counters.
 
-Size the connection limit for the selected databases. The main target pool allows up to three connections, and each additional discovered database allows one. In v1.6.x, five connections fit a small target; since v1.7.0, up to four discovered databases collect concurrently (up to seven active sessions per exporter), so allow at least seven connections when three or more databases are discovered, and increase it when monitoring larger estates or sharing the role between exporters.
+A PostgreSQL exporter can hold `3 + N` connections in steady state. Its main pool can hold three, and each of N additional databases visited and still monitored can hold one. This includes idle connections. With six child databases, budget nine slots for that process. Sum the budgets of exporters using the same role on the same instance, and include other sessions using that account. Limit the database scope with `--include-database` or `--exclude-database`. A PgBouncer admin exporter uses a separate two-slot pool on its admin endpoint.
 
 For PgBouncer, add the monitoring account to `stats_users` and connect to the `pgbouncer` admin database. The bundled collectors use `SHOW` commands and do not need `admin_users` privileges.
 

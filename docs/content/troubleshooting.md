@@ -91,7 +91,7 @@ Check, in order:
 4. Password source: URL, `.pgpass`, or `PG_EXPORTER_URL_FILE`.
 5. `.pgpass` mode `0600`, hostname match, and the actual runtime user's HOME.
 6. TLS CA path, hostname, and `sslmode`.
-7. Connection limit on the monitoring role and server-wide connection exhaustion.
+7. The monitoring role’s connection limit and the server’s available slots. An exporter monitoring N additional PostgreSQL databases can hold `3 + N` connections once all have been visited, including idle child connections. Count other exporters sharing the role on that instance. [Auto-discovery and connection budgets](/deploy/#auto-discovery)
 8. Each metadata precheck and health probe defaults to 100 ms (`--connect-timeout`). For a slow connection handshake, set `connect_timeout` in the database URL, in seconds.
 
 After diagnosis, restore `--log.level=info` and restart the service.

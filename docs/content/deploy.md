@@ -67,7 +67,7 @@ CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 1
 GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 ```
 
-On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. The main PostgreSQL pool allows up to three connections and each additional database one; since v1.7.0, up to four discovered databases collect concurrently (up to seven sessions at once per exporter, recycled across a staggered 10–12 minute lifetime). Size the role’s connection limit for all exporters using the account and grant `CONNECT` on each monitored database. [Database permissions](/security/#use-a-dedicated-database-role)
+On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. Grant `CONNECT` on each monitored database. Size the role’s connection limit for every exporter using it on the same instance. [Database permissions](/security/#use-a-dedicated-database-role)
 
 ### Manage Passwords with .pgpass {#manage-passwords-with-pgpass}
 
@@ -253,6 +253,8 @@ pg_exporter --auto-discovery \
 ```
 
 The URL database is always monitored. Discovery considers other databases with `datallowconn` set and `datistemplate` clear in `pg_database`, then applies the include and exclude lists. An empty include list accepts all otherwise eligible databases. Exclusion wins if a name is in both lists. The monitoring role needs `CONNECT` on each selected database.
+
+Budget `3 + N` connections per PostgreSQL exporter. The main pool can use three, and each of the N additional databases visited and still monitored can use one. A child can keep its connection idle between scrapes even with more children than workers. For a limited monitoring role, sum these budgets on the same instance and leave room for any other sessions using the role. Use `--include-database` or `--exclude-database` to control N.
 
 - Cluster-level collectors (`tags: [cluster]`) run once on the main connection.
 - Database-level collectors also run on discovered databases. Bundled collectors use `datname` labels to identify results. Custom SQL must supply its declared labels.

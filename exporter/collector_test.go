@@ -189,6 +189,31 @@ func TestCollectorDirectCollectZeroTTLRunsWithoutServerScrapeBegin(t *testing.T)
 	}
 }
 
+func TestCollectorRefreshesAtTTLBoundary(t *testing.T) {
+	query := makeTestQuery("at_boundary", nil, map[string]*Column{"value": {Name: "value", Usage: GAUGE}}, []string{"value"})
+	query.TTL = 10
+	var calls int
+	c := newStubCollector(t, query, func() driver.Rows { return scalarRows(int64(calls)) }, &calls)
+	start := time.Unix(100, 0)
+	for _, step := range []struct {
+		elapsed time.Duration
+		hit     bool
+		calls   int
+	}{
+		{0, false, 1},
+		{10*time.Second - time.Nanosecond, true, 1},
+		{10 * time.Second, false, 2},
+		{20*time.Second + time.Nanosecond, false, 3},
+	} {
+		ch := make(chan prometheus.Metric, 1)
+		out := c.collectWithParams(context.Background(), ch, start.Add(step.elapsed), false, "postgres")
+		if out.err != nil || len(ch) != 1 || out.cacheHit != step.hit || calls != step.calls {
+			t.Fatalf("at %s: err=%v metrics=%d cache hit=%t SQL calls=%d, want hit=%t calls=%d",
+				step.elapsed, out.err, len(ch), out.cacheHit, calls, step.hit, step.calls)
+		}
+	}
+}
+
 func TestPredicateCache(t *testing.T) {
 	newPredicateCollector := func(ttl float64, calls *int) *Collector {
 		q := &Query{

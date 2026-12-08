@@ -91,7 +91,7 @@ pg_exporter --config=/etc/pg_exporter.yml --log.level=debug
 4. 密码来源：URL、`.pgpass` 或 `PG_EXPORTER_URL_FILE`。
 5. `.pgpass` 是否为 `0600`、主机名是否匹配、运行用户 HOME 是否正确。
 6. TLS CA 路径、主机名与 `sslmode`。
-7. 监控角色连接上限与服务器总连接耗尽。
+7. 监控角色的连接上限与实例的剩余连接数。监控 N 个额外 PostgreSQL 数据库的 exporter 访问完这些库后可持有 `3 + N` 个连接，子库的空闲连接也算在内。还要计入同一实例上共用该角色的其他 exporter。[自动发现与连接预算](/zh/deploy/#auto-discovery)
 8. 每次元数据预检和健康探测的默认超时为 100 毫秒，由 `--connect-timeout` 设置。若建连握手过慢，可在数据库 URL 中设置 `connect_timeout`，单位为秒。
 
 排查后恢复 `--log.level=info` 并重启服务。

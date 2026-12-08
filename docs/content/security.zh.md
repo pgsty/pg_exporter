@@ -44,7 +44,7 @@ GRANT SELECT (oid) ON pg_catalog.pg_subscription TO monitor;
 
 如果集群撤销了 `PUBLIC` 的数据库连接权限，为监控角色授予各目标库的 `CONNECT`。可选视图、函数与 Schema 按需授权；exporter 无需超级用户权限。自 v1.7.0 起，`pg_table`、`pg_index` 与 `pg_seq` 通过 PostgreSQL 统计视图而非直接读取 `pg_index` 或 `pg_sequence` 采集指标；缺少序列 `USAGE` 或 `SELECT` 权限时，`pg_seq_last_value` 输出 `NaN` 并保留块读写计数。
 
-按监控库数量设置连接上限。主目标连接池最多三个连接，每个额外发现的数据库最多一个。v1.6.x 下五个连接适合小规模目标；自 v1.7.0 起，最多并发采集四个已发现数据库（单个 exporter 峰值最多七个并发会话），自动发现三个及以上数据库时应至少预留七个连接，监控更多数据库或多个 exporter 共用角色时相应提高上限。
+单个 PostgreSQL exporter 的稳态连接池总容量为 `3 + N`，主池最多 3 个，已访问且仍监控的 N 个额外数据库各 1 个，空闲连接也占名额。例如，六个子库需要为该进程预留九个连接。同一实例上多个 exporter 共用监控角色时需叠加预算，并计入使用该角色的其他会话。用 `--include-database` 或 `--exclude-database` 可收敛监控范围。独立的 PgBouncer 管理端 exporter 的连接池最多保留两个管理连接。
 
 监控 PgBouncer 时，将监控账号加入 `stats_users`，并连接 `pgbouncer` 管理数据库。内置采集器使用 `SHOW` 命令，无需 `admin_users` 权限。
 

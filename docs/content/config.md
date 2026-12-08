@@ -247,6 +247,8 @@ pg_table_bloat:
 scrape interval to reduce SQL load. Choose it from the maximum acceptable age of
 the metric. `--disable-cache` forces main-query refreshes.
 
+In the development version after v1.7.0, a result expires when its age reaches the TTL. Through v1.7.0 it expired only once its age exceeded the TTL. A 10 s scrape interval can produce consecutive database pass start times only 9.999 s apart, so a 10 s TTL can still serve the previous result. An 8 or 9 s TTL allows for modest jitter. Set `ttl: 0` to refresh the main query on every eligible pass. Concurrent readers sharing a pass share that refresh.
+
 A failed refresh clears the old result. The error or predicate-skip result remains
 cached until the main TTL expires. Predicate results can have a separate TTL.
 

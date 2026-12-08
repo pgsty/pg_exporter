@@ -50,7 +50,7 @@ v1.7.0 正式版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、`gol
 | PgBouncer 1.8 `SHOW VERSION` | 识别两段式版本号（`1.8` → `10800`），修复 `/metrics` 返回 HTTP 500 | 升级二进制 |
 | `pg_table_*`、`pg_index_*`、`pg_seq_*` | 改经 PostgreSQL 标准统计视图读取，无需直接访问 `pg_index` 或 `pg_sequence`；Top-256／512／128 截点按升序 OID 消歧；无权限序列的 `pg_seq_last_value` 输出 `NaN` 并保留块读写计数 | 更新 YAML；并列边界对象将按 OID 稳定选取，需要读取 `last_value` 时为监控角色授予序列 `USAGE` 或 `SELECT` |
 | PostgreSQL 连接与预检 | 建连启动即发送 `lib/pq` 解析出的 `application_name`（默认 `pg_exporter`）；`postgresPrecheck` 合并为 1 次往返（子库跳过 `pg_database`）；连接池寿命在 `10m`–`12m` 间按 DSN 错峰 | 升级二进制；需自定义会话名时在 URL 设置 `application_name` 或配置 `PGAPPNAME` |
-| 自动发现多库调度 | 最多 4 个外围子库并发采集（每库 `MaxConn = 1`）；主库单库局部错误保留已发现子库继续采集，仅全主机拨号失败或 `57P03` 时跳过子库 | 自动发现 3 个及以上数据库时，将监控角色 `CONNECTION LIMIT` 设为至少 **7**（主池 `3` + 并发子库 `4`） |
+| 自动发现多库调度 | 最多 4 个外围子库并发采集（每库 `MaxConn = 1`）；主库单库局部错误保留已发现子库继续采集，仅全主机拨号失败或 `57P03` 时跳过子库 | 每个 PostgreSQL exporter 的连接预算为 `3 + N`，N 是已访问且仍监控的子库数。同一实例上共用监控角色的进程按总数叠加 |
 | `/metrics`、`--web.config.file` 与配置目录 | 可选请求 `Accept: text/plain; version=1.0.0`（默认 `0.0.4`）；`rate_limit` 下次请求即生效；支持 `.yml`/`.yaml` 目录符号链接并跳过环路；同优先级分支按分支名排序 | 按需使用；嵌入内部包 `pg_exporter/exporter` 的 Go 代码需适配终态 `Close()` 与实例级 `Reload()` |
 {.full-width .wide .expand}
 

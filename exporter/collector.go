@@ -183,7 +183,7 @@ func (q *Collector) cacheExpired(clock time.Time) bool {
 	if q.TTL <= 0 || q.lastScrape.IsZero() {
 		return true
 	}
-	return clock.Sub(q.lastScrape) > time.Duration(q.TTL*float64(time.Second))
+	return clock.Sub(q.lastScrape) >= time.Duration(q.TTL*float64(time.Second))
 }
 
 func (q *Collector) cacheTTL(clock time.Time) float64 {

@@ -67,7 +67,7 @@ CREATE ROLE monitor WITH LOGIN PASSWORD 'replace-this-secret' CONNECTION LIMIT 1
 GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 ```
 
-在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。PostgreSQL 主连接池最多使用 3 个连接，每个额外数据库最多 1 个；自 v1.7.0 起，最多同时采集 4 个已发现数据库（单个 exporter 峰值最多同时占用 7 个会话，连接按 10–12 分钟错峰回收）。按使用该账号的所有 exporter 设置连接上限，并授予各监控库的 `CONNECT` 权限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
+在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。授予各监控库的 `CONNECT` 权限，并按同一实例上使用该账号的所有 exporter 设置角色连接上限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
 
 ### 使用 .pgpass 管理密码 {#manage-passwords-with-pgpass}
 
@@ -253,6 +253,8 @@ pg_exporter --auto-discovery \
 ```
 
 URL 指定的数据库始终会被监控。自动发现从 `pg_database` 中选取 `datallowconn` 为真且 `datistemplate` 为假的其他数据库，再应用包含与排除名单。包含名单为空时，所有符合其他条件的库都可入选。两份名单都有的名称会被排除。监控角色需要对每个选中的数据库拥有 `CONNECT` 权限。
+
+每个 PostgreSQL exporter 的连接预算为 `3 + N`，主池最多 3 个，已访问且仍监控的 N 个额外数据库各 1 个。子库数超过 worker 数时，各子库仍可在两次采集之间保留空闲连接。同一实例上共用监控角色的 exporter 需合计预算，并为使用该角色的其他会话留出余量。可用 `--include-database` 或 `--exclude-database` 控制 N。
 
 - 集群级采集器（`tags: [cluster]`）只在主连接上执行一次。
 - 数据库级采集器也在发现的数据库上执行。内置采集器用 `datname` 标签区分结果，自定义 SQL 需返回声明的标签列。
