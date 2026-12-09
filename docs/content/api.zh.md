@@ -56,7 +56,7 @@ pg_in_recovery 0
 
 v1.6.0 至 v1.7.0 每个 exporter 最多同时接纳两个指标请求，每个请求各运行一轮采集。请求预算默认为 30 秒，可以通过 `X-Prometheus-Scrape-Timeout-Seconds` 为单个请求设置更短的有限正数时限。
 
-**v1.7.0 之后的开发版（尚未发布）**最多接纳 32 个请求，等待、编码和写回都占名额。采集期间到达的请求共享本轮结果，各自使用自己的期限、指标名过滤、响应格式和压缩方式。采集完成后到达的请求会开始新一轮，即使先前的客户端仍在读取响应。最后一个读者离开或整轮达到 30 秒预算时，中断采集。HTTP 按请求计数，exporter 按实际采集轮次计数。
+**v1.7.1 候选版（待发布）**最多接纳 32 个请求，等待、编码和写回都占名额。采集期间到达的请求共享本轮结果，各自使用自己的期限、指标名过滤、响应格式和压缩方式。采集完成后到达的请求会开始新一轮，即使先前的客户端仍在读取响应。最后一个读者离开或整轮达到 30 秒预算时，中断采集。HTTP 按请求计数，exporter 按实际采集轮次计数。
 
 自 v1.7.0 起，先采集主连接库，再并发采集已发现的数据库，最多同时采集 4 个。主库元数据查询超时或缺少目录权限时，同一响应可以同时包含 `pg_up 0` 和已发现子库的新样本。如果预检在建立网络连接时失败，或 PostgreSQL 暂时无法接受连接（`57P03`），本轮跳过子库。
 
@@ -64,7 +64,7 @@ v1.6.0 至 v1.7.0 每个 exporter 最多同时接纳两个指标请求，每个�
 
 中断轮次不增加 `pg_exporter_scrape_error_count` 和 `pg_exporter_server_scrape_error_count`，轮次汇总日志为 INFO `interrupted`；查询错误计数与 fatal 查询的 ERROR 日志仍然保留。因此，恰好与轮次中断重叠的真实失败可能不计入这两个轮次计数。轮次正常完成时，连接／预检失败和 fatal 查询失败（包括自身超时）仍按错误计数；非 fatal 失败仍体现在查询级计数中。
 
-刷新失败沿用原有失败 TTL。尤其是负数 timeout 的 fatal 采集器，被取消后会缓存 fatal 失败；后续有效抓取可能对该失败计数并返回 `pg_up 0`，直到成功刷新。建议 fatal 采集器保留正数 timeout。设计理由见 [采集生命周期](/zh/design/scrape-lifetime/)。
+负数 timeout 的 fatal 采集器若被抓取取消，会按完整结果 TTL 缓存失败，后续抓取可能持续报告 `pg_up 0`。建议 fatal 采集器使用正数 timeout。 其他长 TTL 失败按候选版的退避规则重试。[v1.7.1 失败重试](/zh/design/scrape-lifetime/#failure-retry)
 
 ### 自监控指标 {#self-monitoring-metrics}
 
@@ -92,7 +92,7 @@ PostgreSQL 的内置指标前缀默认为 `pg`，PgBouncer 默认为 `pgbouncer`
 | `pg_exporter_query_scrape_metric_count` | Gauge | datname、query | 采集器当前结果中的样本数 |
 | `pg_exporter_query_scrape_duration` | Gauge | datname、query | 最近一次实际执行耗时，单位秒；缓存命中时保留原值 |
 | `pg_exporter_query_scrape_predicate_skip_count` | Gauge | datname、query | 因谓词返回 false、NULL 或零行而跳过的调用次数，含复用缓存的跳过结果 |
-| `pg_exporter_query_cache_ttl` | Gauge | datname、query | 最近一次采集该数据库时记录的剩余缓存秒数 |
+| `pg_exporter_query_cache_ttl` | Gauge | datname、query | 最近一次采集该数据库时记录的剩余秒数，包含 v1.7.1 的失败退避 |
 {.full-width .wide .expand}
 
 这些序列也会附加配置的固定标签。在 `pg_exporter_build_info` 上，`version`、`revision`、`branch`、`builddate`、`goversion`、`goos` 与 `goarch` 的构建信息值优先于用户标签。数据库或查询级内置样本的标签无效时，会记录警告并跳过该样本，避免 panic。数据库和采集器级别的累计计数以 Gauge 暴露。服务器重新规划时会重置采集器统计，配置重载也会触发这一过程。数据库连接对象重建时会重置该数据库的统计。
@@ -254,7 +254,7 @@ pg_db                    1          0          0          0          148        
 | `error` | 返回错误的调用次数，包含缓存的错误。具体原因见导出器日志 |
 | `skip` | 因谓词返回 false、NULL 或零行而跳过的次数。复用已跳过的采集结果时，`hit` 与 `skip` 各加一 |
 | `metric` | 当前结果中的样本数 |
-| `ttl/s` | 上次采集时剩余的缓存秒数，取整数。下次采集或重新规划前，反复读取 `/stat` 会看到同一个值 |
+| `ttl/s` | 上次采集时剩余的秒数，取整数，包含 v1.7.1 的失败退避。下次采集或重新规划前，反复读取 `/stat` 会看到同一个值 |
 | `duration/ms` | 最近一次刷新结果的耗时，单位为毫秒，包含谓词检查。命中缓存时保留该值 |
 
 跨数据库比较时，使用 `pg_exporter_query_*` 的 `datname` 标签。`query` 标签和 `/stat` 的 `name` 列都取采集器的 `name`（如 `pg_db`）。同一数据库中同时选中的同名分支共用这组统计，可在 `/explain` 中查看分支键。

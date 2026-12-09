@@ -36,9 +36,11 @@ The v1.7.0 release passes the full race and Go 1.21 HTTP-mux suites, `golangci-l
 
 An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), and [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
 
-### After v1.7.0 (unreleased) {#shared-scrapes}
+### v1.7.1 candidate (unreleased) {#shared-scrapes}
 
 During collection, concurrent metrics requests share one pass. Each exporter admits up to 32 HTTP requests, including slow writers. `promhttp_metric_handler_requests_total` counts responses by status and `pg_exporter_scrape_total_count` counts collection passes. Existing v1.6.0–v1.7.0 packages have the two-request limit. [Scrape lifetime](/design/scrape-lifetime/#shared-scrapes)
+
+For result TTLs above ten seconds, the next eligible pass retries a failed refresh. Repeated failures back off to the configured TTL. Short TTLs, explicit cache bypass, and the full TTL for canceled unbounded queries retain their existing behavior. Query error counts include passes served from the error cache. Both collector bundles set the fatal PgBouncer `SHOW LISTS` TTL to one second. Sites maintaining their own YAML can copy that setting to pick up the shorter interval. [Cache control](/config/#cache-control-ttl)
 
 ### Exporter v1.6.1 → v1.7.0 {#exporter-170-metrics}
 

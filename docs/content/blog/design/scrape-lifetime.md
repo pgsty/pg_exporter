@@ -6,7 +6,7 @@ lastmod: "2026-12-09T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, Reliability]
-summary: "How SQL collection responds to cancellation, and how the unreleased HTTP handler shares one pass among overlapping scrapers."
+summary: "SQL cancellation in v1.6.0, shared HTTP scrapes and long-TTL failure retries in the v1.7.1 candidate."
 ---
 
 > **Status:** Shipped in v1.6.0.<br>
@@ -14,7 +14,7 @@ summary: "How SQL collection responds to cancellation, and how the unreleased HT
 > **Scope:** v1.6.0 at source `6bee809` on main, addressing [#116](https://github.com/pgsty/pg_exporter/issues/116). Not shipped in v1.5.0.<br>
 > **Delivery:** Tag v1.6.0 points to `6bee809`; the GitHub Release, versioned archives, RPM/DEB packages, and checksums are published. Source CI, artifact acceptance, and amd64/arm64 container TLS checks passed. Software publication does not establish production deployment or production-load verification. For the v1.7.0 update adding bounded peripheral database concurrency and unreachable short-circuiting, see [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/).
 
-## Overlapping HTTP scrapes after v1.7.0 {#shared-scrapes}
+## Overlapping HTTP scrapes in the v1.7.1 candidate {#shared-scrapes}
 
 **Decided and verified on 2026-12-09. Merged into local `main`, awaiting release.** Commit `f03c474` changes the HTTP metrics handler for PostgreSQL and PgBouncer. The candidate passed a temporary test-cluster deployment. Tagging, package publication, production deployment and production verification are pending.
 
@@ -32,9 +32,21 @@ Seven clock-synchronized VictoriaMetrics servers scraped seven targets on their 
 
 ### Recovery after a failed PgBouncer collector {#pgbouncer-list-ttl}
 
-**Decided and verified on 2026-12-09. Implemented on local `main`, awaiting release.** In both the current and legacy collector bundles, the fatal `pgbouncer_list` query now caches success and failure for one second. A ten-second cached error could suppress all later PgBouncer collectors through several otherwise healthy scrapes. Limiting the change to `SHOW LISTS` preserves the retry intervals chosen for expensive queries.
+**Decided and verified on 2026-12-09. Implemented on local `main`, awaiting release.** In both the current and legacy collector bundles, the fatal `pgbouncer_list` query now caches success and failure for one second. A ten-second cached error could suppress all later PgBouncer collectors through several otherwise healthy scrapes. Only `SHOW LISTS` changes its configured TTL.
 
 On PgBouncer 1.26.1, a test injected a single SQL error into the first `SHOW LISTS` request. With a scrape every 1.2 seconds, the ten-second TTL delayed recovery until 10.8 seconds. The one-second TTL restored the metrics on the next scrape at 1.2 seconds. With scrapes 10.05 seconds apart, both configurations recovered on the second scrape. Across ten scrapes 1.2 seconds apart, the shorter TTL increased query attempts from two to ten, both for a healthy target and for a persistent query failure. Tagging, package publication, production deployment and production verification are pending.
+
+## Retrying long-TTL collectors in v1.7.1 {#failure-retry}
+
+**Decided and verified on 2026-12-09. Implemented on local `main` for the v1.7.1 candidate.** This decision revises the v1.6.0 failure-cache rule for individual collectors with a result TTL above ten seconds.
+
+A single failed refresh used to suppress a five-minute collector for another five minutes. Give the next eligible database pass one immediate retry. If that attempt fails, wait five seconds after it finishes. Double the delay after each further failed attempt up to the configured TTL. Only an incoming scrape can start another attempt. Overlapping readers share the pass, and hits on a cached error leave its deadline in place. Each database and collector tracks its own failures.
+
+A successful refresh or an ordinary predicate skip clears the retry delay and starts the normal result TTL. Errors from predicates, SQL or sample conversion discard the entire result. A request that ends before a collector starts consumes no attempt. An unbounded refresh interrupted by its scrape context still caches the failure for its normal TTL, as in v1.6.0. TTLs of ten seconds or less and explicit cache bypass retain their existing behavior. Reloading the configuration or rebuilding the database plan creates fresh collectors.
+
+At the start of an outage, two consecutive passes can each pay the full query timeout. A fixed five-second failure TTL would allow a persistently failing five-minute query to run sixty times as often. Returning straight to five minutes after the second failure would hide recovery from an outage spanning two scrapes. With the chosen cap, a query that recovers after many failures can still wait a full TTL and the next scrape before its metrics return.
+
+On PostgreSQL 18.7, a table lock exhausted the bundled `pg_table_size` collector’s two-second timeout. After unlocking, a scrape at three seconds recovered the samples. With a ten-second scrape interval they returned at ten seconds. PostgreSQL logged two attempts for each schedule. A deterministic test with a five-minute TTL and one scrape per second recorded attempts at 0, 1, 6, 16, 36, 76, 156, 316 and 616 seconds. Success at 616 seconds restored the full TTL. On a live PostgreSQL target with a 12-second TTL, repeated SQL errors produced delays of 0, 5, 10, 12 and 12 seconds. Reloading during a cooldown allowed a repaired query to run on the next pass. Tagging, publication and production verification are pending.
 
 ## v1.6.0 decision {#decision}
 

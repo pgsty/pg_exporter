@@ -50,6 +50,8 @@ type Collector struct {
 
 	predicateCache []predicateCacheEntry
 
+	retryAt        time.Time     // set only during a long-TTL failure episode
+	retryDelay     time.Duration // zero gives the next pass one immediate retry
 	lastScrape     time.Time     // server scrape start time for cache window alignment
 	scrapeBegin    time.Time     // execution begin time
 	scrapeDone     time.Time     // execution complete time
@@ -109,12 +111,13 @@ func (q *Collector) collectWithParams(ctx context.Context, ch chan<- prometheus.
 	}
 	q.scrapeBegin = time.Now()
 	clock := q.scrapeClock(serverScrapeBegin)
-	if q.cacheExpired(clock) || disableCache {
+	if disableCache || q.cacheRemaining(clock, q.scrapeBegin) == 0 {
 		q.executeContextWithDatname(ctx, datname)
 		q.cacheHit = false
 		q.scrapeDone = time.Now()
 		q.scrapeDuration = q.scrapeDone.Sub(q.scrapeBegin)
 		q.lastScrape = clock
+		q.updateFailureRetry(ctx, disableCache)
 	} else {
 		q.cacheHit = true
 		q.scrapeDone = time.Now()
@@ -133,7 +136,7 @@ func (q *Collector) collectWithParams(ctx context.Context, ch chan<- prometheus.
 func (q *Collector) outcomeLocked(clock time.Time) collectOutcome {
 	return collectOutcome{
 		executed:         true,
-		cacheTTL:         q.cacheTTL(clock),
+		cacheTTL:         q.cacheRemaining(clock, q.scrapeDone).Seconds(),
 		execDuration:     q.scrapeDuration.Seconds(),
 		metricCount:      len(q.result),
 		cacheHit:         q.cacheHit,
@@ -179,18 +182,39 @@ func (q *Collector) scrapeClock(serverScrapeBegin time.Time) time.Time {
 	return q.scrapeBegin
 }
 
-func (q *Collector) cacheExpired(clock time.Time) bool {
-	if q.TTL <= 0 || q.lastScrape.IsZero() {
-		return true
+// Called once per real refresh under q.lock. An interrupted unbounded query
+// retains its normal TTL so a departing reader cannot expedite another attempt.
+func (q *Collector) updateFailureRetry(ctx context.Context, disableCache bool) {
+	ttl := time.Duration(q.TTL * float64(time.Second))
+	switch {
+	case q.err == nil, disableCache, ttl <= 10*time.Second, q.Timeout == 0 && ctx.Err() != nil:
+		q.retryAt = time.Time{}
+		q.retryDelay = 0
+		return
+	case q.retryAt.IsZero():
+		// First failure: the next pass may retry as soon as this one finishes.
+		q.retryDelay = 0
+	case q.retryDelay == 0:
+		q.retryDelay = 5 * time.Second
+	case q.retryDelay >= ttl-q.retryDelay:
+		q.retryDelay = ttl // cap before doubling to avoid duration overflow
+	default:
+		q.retryDelay *= 2
 	}
-	return clock.Sub(q.lastScrape) >= time.Duration(q.TTL*float64(time.Second))
+	q.retryAt = q.scrapeDone.Add(q.retryDelay)
 }
 
-func (q *Collector) cacheTTL(clock time.Time) float64 {
+// Normal TTLs align to the database pass. Failure cooldowns start when the
+// attempt finishes and are checked when the next pass reaches this collector.
+func (q *Collector) cacheRemaining(passStart, now time.Time) time.Duration {
+	if !q.retryAt.IsZero() {
+		return max(0, q.retryAt.Sub(now))
+	}
 	if q.TTL <= 0 || q.lastScrape.IsZero() {
 		return 0
 	}
-	return q.TTL - clock.Sub(q.lastScrape).Seconds()
+	expires := q.lastScrape.Add(time.Duration(q.TTL * float64(time.Second)))
+	return max(0, expires.Sub(passStart))
 }
 
 // executePredicateQueriesWithDatname evaluates all predicate queries in order

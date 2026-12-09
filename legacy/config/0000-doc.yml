@@ -45,4 +45,12 @@
 #
 # Version compatibility range is left-inclusive right-exclusive: [min, max)
 
+#==============================================================#
+# 4. Cache TTL
+#==============================================================#
+# Successful results and ordinary predicate skips use the configured TTL.
+# With ttl > 10s, a failed refresh is retried on the next eligible pass. After
+# the second failure, the delay doubles from 5s to the configured TTL, measured
+# from completion. An unbounded query canceled by the scrape keeps its full TTL.
+
 

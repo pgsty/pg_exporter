@@ -413,7 +413,7 @@ func TestHistogramAcceptanceEdgeCasesAndFormatting(t *testing.T) {
 }
 
 func TestHistogramAcceptanceFailureAtomicityAndTTL(t *testing.T) {
-	t.Run("failed refresh caches empty snapshot for TTL", func(t *testing.T) {
+	t.Run("successful retry replaces the empty snapshot for a full TTL", func(t *testing.T) {
 		query := makeTestQuery("test_failed_ttl", []string{"datname"}, map[string]*Column{"duration": {Name: "duration", Usage: HISTOGRAM, Bucket: []float64{1}}}, []string{"duration"})
 		query.TTL = 60
 		queryCount := 0
@@ -433,18 +433,17 @@ func TestHistogramAcceptanceFailureAtomicityAndTTL(t *testing.T) {
 			t.Fatalf("first: queries=%d metrics=%d err=%v", queryCount, len(first), collector.Error())
 		}
 
-		collector.Server.scrapeBegin = firstScrape.Add(30 * time.Second)
 		second := make(chan prometheus.Metric, 4)
 		collector.Collect(second)
-		if queryCount != 1 || len(second) != 0 || !collector.CacheHit() || collector.Error() == nil {
-			t.Fatalf("cached fail: queries=%d metrics=%d hit=%v err=%v", queryCount, len(second), collector.CacheHit(), collector.Error())
+		if queryCount != 2 || len(second) != 4 || collector.CacheHit() || collector.Error() != nil {
+			t.Fatalf("retry: queries=%d metrics=%d hit=%v err=%v", queryCount, len(second), collector.CacheHit(), collector.Error())
 		}
 
-		collector.Server.scrapeBegin = firstScrape.Add(61 * time.Second)
+		collector.Server.scrapeBegin = firstScrape.Add(60*time.Second - time.Nanosecond)
 		third := make(chan prometheus.Metric, 4)
 		collector.Collect(third)
-		if queryCount != 2 || len(third) != 4 || collector.CacheHit() || collector.Error() != nil {
-			t.Fatalf("recovery: queries=%d metrics=%d hit=%v err=%v", queryCount, len(third), collector.CacheHit(), collector.Error())
+		if queryCount != 2 || len(third) != 4 || !collector.CacheHit() || collector.Error() != nil {
+			t.Fatalf("cached success: queries=%d metrics=%d hit=%v err=%v", queryCount, len(third), collector.CacheHit(), collector.Error())
 		}
 	})
 

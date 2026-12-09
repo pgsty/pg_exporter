@@ -56,7 +56,7 @@ A database failure can still produce HTTP 200 with `pg_up 0`. Check the metrics 
 
 Versions v1.6.0 through v1.7.0 admit two concurrent metrics requests per exporter. Each request runs its own collection pass. The default request budget is 30 seconds. A shorter positive, finite `X-Prometheus-Scrape-Timeout-Seconds` header sets the budget for that request.
 
-**After v1.7.0 (unreleased)**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
+In the **v1.7.1 candidate (unreleased)**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
 
 Since v1.7.0, the exporter scrapes the main database first, then up to four discovered databases concurrently. If the main metadata query times out or lacks a catalog privilege, the response can contain both `pg_up 0` and fresh samples from previously discovered databases. If the precheck fails to dial the shared endpoint or PostgreSQL cannot accept connections (`57P03`), the exporter skips those databases for the pass.
 
@@ -64,7 +64,7 @@ When a pass is interrupted, the exporter stops starting collectors and databases
 
 An interrupted pass does not increment `pg_exporter_scrape_error_count` or `pg_exporter_server_scrape_error_count`; its summary log is INFO `interrupted`. Query errors and fatal-query ERROR logs remain observable. A real failure coinciding with a pass interruption can therefore be omitted from these two pass counters. In a completed pass, connection/precheck failures and fatal query failures, including their own timeouts, retain their error accounting. Non-fatal failures remain query-level errors.
 
-Failed refreshes retain the existing failure TTL. In particular, canceling a negative-timeout fatal collector caches a fatal failure: a later live scrape can count that failure and report `pg_up 0` until a successful refresh. Keep a positive timeout on fatal collectors. See [scrape lifetime](/design/scrape-lifetime/) for the rationale.
+A negative-timeout fatal collector interrupted by the scrape caches its error for the full result TTL. Subsequent passes can report `pg_up 0` until it refreshes successfully. Use a positive timeout for fatal collectors. For other long-TTL failures, see the [v1.7.1 retry policy](/design/scrape-lifetime/#failure-retry).
 
 ### Self-Monitoring Metrics {#self-monitoring-metrics}
 
@@ -92,7 +92,7 @@ The default built-in prefix is `pg` for PostgreSQL and `pgbouncer` for PgBouncer
 | `pg_exporter_query_scrape_metric_count` | Gauge | datname, query | Samples in the current collector result |
 | `pg_exporter_query_scrape_duration` | Gauge | datname, query | Last actual execution duration, in seconds; retained on cache hits |
 | `pg_exporter_query_scrape_predicate_skip_count` | Gauge | datname, query | Calls skipped by a false, NULL, or empty predicate result, including cached skips |
-| `pg_exporter_query_cache_ttl` | Gauge | datname, query | Seconds of cache life remaining when the database was last collected |
+| `pg_exporter_query_cache_ttl` | Gauge | datname, query | Seconds remaining at the last collection, including the v1.7.1 failure retry delay |
 {.full-width .wide .expand}
 
 Configured constant labels are added to these series. On `pg_exporter_build_info`, the reserved `version`, `revision`, `branch`, `builddate`, `goversion`, `goos`, and `goarch` values take precedence over user labels. Invalid labels on per-database or per-query internal samples are warned about and skipped instead of causing a panic. Cumulative per-database and per-query counts are exposed as Gauges. Query statistics reset when the server is replanned, including after a reload. Database statistics reset when its connection object is recreated.
@@ -254,7 +254,7 @@ pg_db                    1          0          0          0          148        
 | `error` | Calls that returned an error, including cached errors. The exporter log records the cause |
 | `skip` | Calls skipped because a predicate returned false, NULL, or zero rows. Reusing a skipped result counts toward both `hit` and `skip` |
 | `metric` | Number of samples in the current result |
-| `ttl/s` | Whole seconds of cache life remaining at the last collection. Reading `/stat` again shows the same value until another collection or replan |
+| `ttl/s` | Whole seconds remaining at the last collection, including the v1.7.1 failure retry delay. Reading `/stat` again shows the same value until another collection or replan |
 | `duration/ms` | Last refresh duration in milliseconds, including predicate checks. Cache hits retain this value |
 
 To compare databases, use the `datname` label on `pg_exporter_query_*`. The `query` label and the `name` column in `/stat` use the collector’s `name` (for example, `pg_db`). If two active branches use that name in the same database, they share these statistics. Use `/explain` to identify the branch keys.

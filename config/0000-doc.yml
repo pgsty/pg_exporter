@@ -167,14 +167,13 @@
 #==============================================================#
 # 5. Cache TTL
 #==============================================================#
-# Cache can be used for reducing query overhead, it can be enabled by setting a non-zero value for `ttl`
-# It is highly recommended to use cache to avoid duplicate scrapes. Especially when you got multiple Prometheus
-# scraping the same instance with slow monitoring queries. Setting `ttl` to zero or leaving blank will disable
-# result caching, which is the default behavior
-#
-# TTL has to be smaller than your scrape interval. 15s scrape interval and 10s TTL is a good start for
-# production environment. Some expensive monitoring queries (such as size/bloat check) will have longer `ttl`
-# which can also be used as a mechanism to achieve `different scrape frequency`
+# ttl is the lifetime in seconds of a successful result or an ordinary predicate skip.
+# Zero (the default) refreshes on each eligible pass. A TTL shorter than the scrape
+# interval can absorb duplicate scrapes. Use a longer TTL for expensive queries.
+# With a TTL above 10s, a failed refresh clears the result and the next pass may
+# retry immediately. After a second failure, wait 5s from completion, then double
+# the wait on each failed attempt up to the configured TTL. Success or a predicate
+# skip resets the delay. An unbounded query canceled by the scrape keeps its full TTL.
 
 #==============================================================#
 # 6. Query Timeout
@@ -186,15 +185,13 @@
 # avalanche. You can explicitly overwrite that option. but beware: in some extreme cases, if all your
 # timeouts sum up greater your scrape/cache interval (usually 15s), the queries may still be jammed.
 # or, you can just disable potential slow queries.
-# HTTP waiting and collection share the existing 30-second write-timeout budget,
-# shortened by a valid positive X-Prometheus-Scrape-Timeout-Seconds header.
-# Expired budgets stop collection between collectors. A collector already running
-# with a timeout finishes its predicates and main query under that one deadline,
-# so a departing client does not discard its result; only a negative-timeout
-# query is canceled with the request and then keeps the normal failure TTL. An
-# interrupted pass is not counted as a connection or fatal error. At most two
-# metrics requests are admitted; collection is serial and waiting is cancelable.
-# Further requests receive HTTP 503. Driver/network stalls can outlive deadlines.
+# Each exporter admits up to 32 metrics requests, including slow writers. Excess
+# requests receive HTTP 503. Readers overlapping a gather share one collection.
+# Each reader can shorten its wait with X-Prometheus-Scrape-Timeout-Seconds.
+# When the last reader leaves or the 30s pass budget expires, the exporter stops
+# starting collectors and cancels prechecks and unbounded queries. A running
+# bounded collector finishes its predicates and main query under its own timeout.
+# Driver or network stalls can outlive deadlines.
 
 #==============================================================#
 # 7. Version Compatibility

@@ -141,14 +141,16 @@ pg_exporter_query_scrape_error_count > 0
 
 `/metrics` 返回 HTTP 503 时，用 `curl -i` 查看响应正文。自 v1.6.0 起，只要连接仍能返回响应，就可以从以下两条消息判断原因。
 
-- `exporter busy; retry later` 表示所有 HTTP 名额已满。v1.6.0 至 v1.7.0 有两个名额，尚未发布的共享采集实现有 32 个。检查同时到达的抓取方数量，以及客户端是否长时间占用写回名额。
+- `exporter busy; retry later` 表示所有 HTTP 名额已满。v1.6.0 至 v1.7.0 有两个名额，v1.7.1 候选版有 32 个。检查同时到达的抓取方数量，以及客户端是否长时间占用写回名额。
 - `scrape canceled or timed out` 表示请求被取消或采集预算耗尽。默认预算为 30 秒，可用有限正数 `X-Prometheus-Scrape-Timeout-Seconds` 缩短。在共享采集实现中，接近整轮 30 秒期限才加入的读者也可能收到此响应。单个读者提前超时，其他有效读者仍可继续等待。
 
 采集轮次中断时，exporter 停止启动后续采集器和数据库，并取消预检和无界查询（负数 timeout）。已经开始且 timeout 为正数的采集器在自身期限内完成谓词与主 SQL，结果照常缓存。连接仍允许响应时，中断的抓取返回 503。驱动与网络阻塞可能拉长实际耗时，建连握手的期限可用 DSN 的 `connect_timeout` 设置。
 
 中断轮次不增加 `pg_exporter_scrape_error_count` 和 `pg_exporter_server_scrape_error_count`，轮次汇总日志为 INFO `interrupted`；查询错误计数与 fatal 查询的 ERROR 日志仍然保留。因此，恰好与轮次中断重叠的真实失败可能不计入这两个轮次计数。轮次正常完成时，连接／预检失败和 fatal 查询失败（包括自身超时）仍按错误计数；非 fatal 失败仍体现在查询级计数中。
 
-刷新失败沿用原有失败 TTL。尤其是负数 timeout 的 fatal 采集器，被取消后会缓存 fatal 失败；后续有效抓取可能对该失败计数并返回 `pg_up 0`，直到成功刷新。建议 fatal 采集器保留正数 timeout。设计理由见 [采集生命周期](/zh/design/scrape-lifetime/)。
+容量或膨胀指标在查询超时后消失时，查看 `pg_exporter_query_cache_ttl` 和 `/stat` 中该查询的 `error` 列。每个观察到错误的轮次都会增加这个计数，退避期间跳过 SQL 的轮次也计入。v1.7.1 候选版中，结果 TTL 大于 10 秒的采集器下轮可立即重试一次。连续失败后进入退避，TTL 指标显示上轮采集时剩余的等待秒数。v1.7.0 及以前会按完整的结果 TTL 缓存错误。[失败重试策略](/zh/design/scrape-lifetime/#failure-retry)
+
+负数 timeout 的 fatal 采集器若被抓取取消，会按完整结果 TTL 缓存失败，后续抓取可能持续报告 `pg_up 0`。建议 fatal 采集器使用正数 timeout。
 
 `/stat` 以毫秒显示主目标各查询的耗时；`pg_exporter_query_scrape_duration` 按 `datname`、`query` 标签以秒报告耗时。两者都提供错误次数，具体错误内容在日志中。
 

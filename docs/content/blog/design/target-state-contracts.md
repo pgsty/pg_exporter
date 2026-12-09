@@ -30,7 +30,7 @@ When `PG_EXPORTER_URL_FILE` is selected, empty or whitespace-only contents must 
 
 ### Preserve plans across unrelated catalog changes {#metadata-eligibility}
 
-**Decided and verified on 2026-12-09. Merged into local `main`, awaiting release.** Commit `78e6630` changes PostgreSQL prechecks for the main and discovered databases. Tagging, package publication, production deployment and production verification are pending.
+**Decided and verified on 2026-12-09. Merged into local `main`, awaiting release.** In the v1.7.1 candidate, commit `78e6630` changes PostgreSQL prechecks for the main and discovered databases. Tagging, package publication, production deployment and production verification are pending.
 
 Creating the first temporary table in a backend can add namespaces to `pg_namespace`. Previously, that alone could discard a five-minute collector result and reset its call count on the next scrape. The same could happen after an unrelated business schema or extension was added or removed.
 

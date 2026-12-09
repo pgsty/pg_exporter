@@ -36,9 +36,11 @@ v1.7.0 正式版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、`gol
 
 升级 Exporter 和升级 PostgreSQL 大版本，可能改变指标契约的不同部分。以下对照以 [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config)、[`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config)、[`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config)、[`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config) 与 [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config) 标签中的内置 SQL 采集器为准，包含各列的 `rename` 映射；列出的是实际导出的指标名，不只是 PostgreSQL 视图列名或 YAML 文件名。自定义采集器与业务告警规则仍需单独检查。
 
-### v1.7.0 之后的开发版（尚未发布） {#shared-scrapes}
+### v1.7.1 候选版（待发布） {#shared-scrapes}
 
 采集期间到达的指标请求共享一轮采集。每个 exporter 最多接纳 32 个 HTTP 请求，包含仍在写回的请求。`promhttp_metric_handler_requests_total` 按状态码统计 HTTP 响应，`pg_exporter_scrape_total_count` 统计实际采集轮次。v1.6.0 至 v1.7.0 的已发布软件包均有两个请求名额。[采集生命周期](/zh/design/scrape-lifetime/#shared-scrapes)
+
+结果 TTL 超过 10 秒的采集器刷新失败后，下轮即可重试，连续失败则逐步退回配置的 TTL。短 TTL、显式禁用结果缓存、无界查询被取消后沿用完整 TTL 的行为均与原版兼容。查询错误计数包括命中错误缓存的采集轮次。两套随包配置都将 PgBouncer 的 fatal 查询 `SHOW LISTS` 的 TTL 调为 1 秒，使用自管 YAML 的部署可同步这项设置。[缓存控制](/zh/config/#cache-control-ttl)
 
 ### Exporter v1.6.1 → v1.7.0 {#exporter-170-metrics}
 

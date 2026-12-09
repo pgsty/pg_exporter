@@ -50,6 +50,10 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 > Legacy support for PostgreSQL 9.1–9.6 is maintained separately in [`legacy/`](legacy/) (historical support, not bundled in release packages).
 
+### v1.7.1 candidate
+
+Overlapping metrics requests share one collection pass. A failed collector with a result TTL above ten seconds can retry on the next pass. Further failures back off to its configured TTL. Both collector bundles set the fatal PgBouncer `SHOW LISTS` TTL to one second. See the [cache and scrape contracts](docs/content/blog/design/scrape-lifetime.md).
+
 ### v1.7.0
 
 Built with **Go 1.27.4**:
@@ -523,14 +527,13 @@ Config files are using YAML format, there are lots of examples in the [config](h
 #==============================================================#
 # 5. Cache TTL
 #==============================================================#
-# Cache can be used for reducing query overhead, it can be enabled by setting a non-zero value for `ttl`
-# It is highly recommended to use cache to avoid duplicate scrapes. Especially when you got multiple Prometheus
-# scraping the same instance with slow monitoring queries. Setting `ttl` to zero or leaving blank will disable
-# result caching, which is the default behavior
-#
-# TTL has to be smaller than your scrape interval. 15s scrape interval and 10s TTL is a good start for
-# production environment. Some expensive monitoring queries (such as size/bloat check) will have longer `ttl`
-# which can also be used as a mechanism to achieve `different scrape frequency`
+# ttl is the lifetime in seconds of a successful result or an ordinary predicate skip.
+# Zero (the default) refreshes on each eligible pass. A TTL shorter than the scrape
+# interval can absorb duplicate scrapes. Use a longer TTL for expensive queries.
+# With a TTL above 10s, a failed refresh clears the result and the next pass may
+# retry immediately. After a second failure, wait 5s from completion, then double
+# the wait on each failed attempt up to the configured TTL. Success or a predicate
+# skip resets the delay. An unbounded query canceled by the scrape keeps its full TTL.
 
 #==============================================================#
 # 6. Query Timeout
