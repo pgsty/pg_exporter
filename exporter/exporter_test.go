@@ -707,8 +707,8 @@ func TestPrimaryFailureScope(t *testing.T) {
 				return nil, precheckErr
 			}
 			return &stubRows{
-				columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
-				values:  [][]driver.Value{{int64(180007), "postgres", "monitor", false, "{postgres,app}", "{public}", "{plpgsql}"}},
+				columns: []string{"version", "database", "username", "recovery", "database_oid", "databases", "namespaces", "extensions"},
+				values:  [][]driver.Value{{int64(180007), "postgres", "monitor", false, int64(5), "{postgres,app}", "{public}", "{plpgsql}"}},
 			}, nil
 		}})
 		e := &Exporter{dsn: dsn, server: primary, serverFactory: func(dsn string, opts ...ServerOpt) *Server {

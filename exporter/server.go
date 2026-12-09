@@ -78,14 +78,15 @@ type Server struct {
 	pendingDBChanges map[string]bool
 
 	// target metadata gathered by precheck
-	UP         bool
-	Recovery   bool
-	Version    int
-	Database   string
-	Username   string
-	Databases  map[string]bool
-	Namespaces map[string]bool
-	Extensions map[string]bool
+	UP          bool
+	Recovery    bool
+	Version     int
+	Database    string
+	databaseOID uint32
+	Username    string
+	Databases   map[string]bool
+	Namespaces  map[string]bool
+	Extensions  map[string]bool
 
 	// runtime options
 	Tags           []string
@@ -413,11 +414,13 @@ func ParseSemver(semverStr string) int {
 }
 
 const postgresMetadataSQL = `SELECT pg_catalog.current_setting('server_version_num')::int, current_catalog, current_user, pg_catalog.pg_is_in_recovery(),
+	(SELECT d.oid FROM pg_catalog.pg_database AS d WHERE d.datname = current_catalog) AS database_oid,
 	(SELECT pg_catalog.array_agg(d.datname)::text[] AS databases FROM pg_catalog.pg_database d WHERE d.datallowconn AND NOT d.datistemplate),
 	(SELECT pg_catalog.array_agg(n.nspname)::text[] AS namespaces FROM pg_catalog.pg_namespace n),
 	(SELECT pg_catalog.array_agg(e.extname)::text[] AS extensions FROM pg_catalog.pg_extension e);`
 
 const postgresForkedMetadataSQL = `SELECT pg_catalog.current_setting('server_version_num')::int, current_catalog, current_user, pg_catalog.pg_is_in_recovery(),
+	(SELECT d.oid FROM pg_catalog.pg_database AS d WHERE d.datname = current_catalog) AS database_oid,
 	(SELECT pg_catalog.array_agg(n.nspname)::text[] AS namespaces FROM pg_catalog.pg_namespace n),
 	(SELECT pg_catalog.array_agg(e.extname)::text[] AS extensions FROM pg_catalog.pg_extension e);`
 
@@ -434,6 +437,7 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 
 	var version int
 	var recovery bool
+	var databaseOID uint32
 	var datname, username string
 	var databases, namespaces, extensions []string
 	discoverDatabases := !s.Forked || s.onDatabaseChange != nil
@@ -443,11 +447,11 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 	var err error
 	if discoverDatabases {
 		err = db.QueryRowContext(ctx, postgresMetadataSQL).Scan(
-			&version, &datname, &username, &recovery, pq.Array(&databases), pq.Array(&namespaces), pq.Array(&extensions),
+			&version, &datname, &username, &recovery, &databaseOID, pq.Array(&databases), pq.Array(&namespaces), pq.Array(&extensions),
 		)
 	} else {
 		err = db.QueryRowContext(ctx, postgresForkedMetadataSQL).Scan(
-			&version, &datname, &username, &recovery, pq.Array(&namespaces), pq.Array(&extensions),
+			&version, &datname, &username, &recovery, &databaseOID, pq.Array(&namespaces), pq.Array(&extensions),
 		)
 	}
 	if err != nil {
@@ -475,6 +479,10 @@ func postgresPrecheck(parent context.Context, s *Server) error {
 		s.Planned = false
 	}
 	s.Database = datname
+	if s.databaseOID != databaseOID {
+		s.databaseOID = databaseOID
+		s.Planned = false
+	}
 
 	newNamespaces := sliceToSet(namespaces)
 	newExtensions := sliceToSet(extensions)

@@ -34,6 +34,8 @@ CREATE ROLE monitor
 GRANT pg_monitor TO monitor;
 ```
 
+在 v1.7.1 候选版中，监控角色需要在每个 PostgreSQL 目标库读取 `pg_catalog.pg_database` 的 `datname` 和 `oid` 两列。默认目录权限已允许读取。若按列限制目录权限，请在各监控库补授缺少的列。例如，已有 `datname` 读取权限时，只需执行 `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`。主连接还使用 `datallowconn` 和 `datistemplate` 枚举数据库。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
+
 PostgreSQL 10–13 的内置订阅采集器（自 v1.5.0 起）还需要在 Exporter 的 **主连接数据库** 中执行以下列级授权，不能只在订阅所属数据库授权：
 
 ```sql

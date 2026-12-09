@@ -34,6 +34,8 @@ CREATE ROLE monitor
 GRANT pg_monitor TO monitor;
 ```
 
+In the v1.7.1 candidate, the monitoring role reads `datname` and `oid` from `pg_catalog.pg_database` on every PostgreSQL target. Standard catalog permissions allow this. If you restrict catalog access by column, grant any missing column in each monitored database. For example, a role already allowed to read `datname` can use `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`. The primary connection also reads `datallowconn` and `datistemplate` to list databases. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
+
 On PostgreSQL 10–13, the bundled subscription collector (since v1.5.0) also needs this column grant in the exporter’s **main connection database**, not merely in the databases owning subscriptions:
 
 ```sql

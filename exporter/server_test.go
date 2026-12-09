@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lib/pq"
@@ -233,6 +234,7 @@ func TestPostgresPoolApplicationName(t *testing.T) {
 func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 	username, namespaces, extensions := "monitor", "{public}", "{plpgsql}"
 	version := int64(180006)
+	databaseOID := int64(1<<31 + 17)
 	calls := 0
 	failErr := error(nil)
 	db := openStubDB(t, stubDBOpts{
@@ -245,8 +247,8 @@ func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 				return nil, fmt.Errorf("unexpected query: %s", query)
 			}
 			return &stubRows{
-				columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
-				values:  [][]driver.Value{{version, "postgres", username, false, "{postgres}", namespaces, extensions}},
+				columns: []string{"version", "database", "username", "recovery", "database_oid", "databases", "namespaces", "extensions"},
+				values:  [][]driver.Value{{version, "postgres", username, false, databaseOID, "{postgres}", namespaces, extensions}},
 			}, nil
 		},
 	})
@@ -312,6 +314,18 @@ func TestPrecheckReplansOnEligibilityChanges(t *testing.T) {
 	if s.UP || s.Version != int(version) || !s.Planned {
 		t.Fatalf("failed precheck state: up=%v version=%d planned=%v", s.UP, s.Version, s.Planned)
 	}
+
+	// The OID column can decode successfully before a later column fails.
+	failErr = nil
+	databaseOID++
+	extensions = "{unterminated"
+	if err := s.Check(); err == nil || s.UP || int64(s.databaseOID) != databaseOID-1 || !s.Planned {
+		t.Fatalf("partial row: err=%v up=%v oid=%d planned=%v", err, s.UP, s.databaseOID, s.Planned)
+	}
+	extensions = "{plpgsql}"
+	if err := s.Check(); err != nil || !s.UP || int64(s.databaseOID) != databaseOID || s.Planned {
+		t.Fatalf("complete row: err=%v up=%v oid=%d planned=%v", err, s.UP, s.databaseOID, s.Planned)
+	}
 }
 
 func TestCatalogChangesPreserveCachedBranches(t *testing.T) {
@@ -321,13 +335,14 @@ func TestCatalogChangesPreserveCachedBranches(t *testing.T) {
 	old.TTL, next.TTL = 300, 300
 	s := NewServer("postgres://monitor@localhost/postgres", WithQueries(map[string]*Query{"old": old, "next": next}))
 	var namespaces, extensions string
+	var databaseOID int64
 	var sqlCalls int
 	s.db = openStubDB(t, stubDBOpts{query: func(_ context.Context, sql string) (driver.Rows, error) {
 		switch sql {
 		case postgresMetadataSQL:
 			return &stubRows{
-				columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
-				values:  [][]driver.Value{{int64(180007), "postgres", "monitor", false, "{postgres}", namespaces, extensions}},
+				columns: []string{"version", "database", "username", "recovery", "database_oid", "databases", "namespaces", "extensions"},
+				values:  [][]driver.Value{{int64(180007), "postgres", "monitor", false, databaseOID, "{postgres}", namespaces, extensions}},
 			}, nil
 		case old.SQL: // both branches use the same metric name and SQL
 			sqlCalls++
@@ -337,20 +352,23 @@ func TestCatalogChangesPreserveCachedBranches(t *testing.T) {
 		}
 	}})
 	for _, step := range []struct {
+		oid        int64
 		namespaces string
 		extensions string
 		branch     string
 		sqlCalls   int
 		planCalls  float64
 	}{
-		{"{public,old}", "{plpgsql}", "old", 1, 1},
-		{"{public,old,business}", "{plpgsql}", "old", 1, 2},
-		{"{public,old,business,pg_temp_4}", "{plpgsql}", "old", 1, 3},
-		{"{public,old,business,pg_temp_4}", "{plpgsql,hstore}", "old", 1, 4},
-		{"{public,next}", "{plpgsql,hstore}", "next", 2, 1},
-		{"{next,public}", "{plpgsql}", "next", 2, 2},
+		{42, "{public,old}", "{plpgsql}", "old", 1, 1},
+		{42, "{public,old,business}", "{plpgsql}", "old", 1, 2},
+		{42, "{public,old,business,pg_temp_4}", "{plpgsql}", "old", 1, 3},
+		{42, "{public,old,business,pg_temp_4}", "{plpgsql,hstore}", "old", 1, 4},
+		{42, "{public,next}", "{plpgsql,hstore}", "next", 2, 1},
+		{42, "{next,public}", "{plpgsql}", "next", 2, 2},
+		{43, "{next,public}", "{plpgsql}", "next", 3, 1}, // same name, new database object
+		{43, "{next,public}", "{plpgsql}", "next", 3, 2},
 	} {
-		namespaces, extensions = step.namespaces, step.extensions
+		databaseOID, namespaces, extensions = step.oid, step.namespaces, step.extensions
 		ch := make(chan prometheus.Metric, len(s.queries))
 		s.Collect(ch)
 		if len(s.Collectors) != 1 || s.Collectors[0].Branch != step.branch || len(ch) != 1 {
@@ -363,6 +381,59 @@ func TestCatalogChangesPreserveCachedBranches(t *testing.T) {
 	}
 }
 
+func TestForkedDatabaseReplacementClearsPredicateAndRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		q := makeGaugeQuery("ledger", 1)
+		q.TTL = 300
+		q.PredicateQueries = []PredicateQuery{{SQL: "SELECT gate", TTL: 300}}
+		s := NewServer("postgres://monitor@localhost/app", withForked(true), WithQueries(map[string]*Query{q.Name: q}))
+		databaseOID := int64(101)
+		predicatePass := false
+		queryErr := errors.New("relation is missing")
+		var predicates, queries int
+		s.db = openStubDB(t, stubDBOpts{query: func(_ context.Context, sql string) (driver.Rows, error) {
+			switch sql {
+			case postgresForkedMetadataSQL:
+				return &stubRows{
+					columns: []string{"version", "database", "username", "recovery", "database_oid", "namespaces", "extensions"},
+					values:  [][]driver.Value{{int64(180007), "app", "monitor", false, databaseOID, "{public}", "{plpgsql}"}},
+				}, nil
+			case q.PredicateQueries[0].SQL:
+				predicates++
+				return &stubRows{columns: []string{"gate"}, colTypes: []string{"BOOL"}, values: [][]driver.Value{{predicatePass}}}, nil
+			case q.SQL:
+				queries++
+				if queryErr != nil {
+					return nil, queryErr
+				}
+				return &stubRows{columns: []string{"datname", "value"}, values: [][]driver.Value{{"app", int64(42)}}}, nil
+			default:
+				return nil, fmt.Errorf("unexpected SQL: %s", sql)
+			}
+		}})
+		scrape := func(wantSamples, wantPredicates, wantQueries int) {
+			t.Helper()
+			ch := make(chan prometheus.Metric, 1)
+			s.Collect(ch)
+			if !s.UP || len(ch) != wantSamples || predicates != wantPredicates || queries != wantQueries {
+				t.Fatalf("oid=%d up=%v samples=%d predicates=%d queries=%d, want up and %d/%d/%d",
+					databaseOID, s.UP, len(ch), predicates, queries, wantSamples, wantPredicates, wantQueries)
+			}
+		}
+
+		scrape(0, 1, 0) // false predicate cached in the first database
+		databaseOID++
+		predicatePass = true
+		scrape(0, 2, 1) // same name, re-evaluate the predicate and try SQL
+		scrape(0, 2, 2) // second failure starts backoff
+		scrape(0, 2, 2) // same OID, still in backoff
+		databaseOID++
+		queryErr = nil
+		scrape(1, 3, 3) // new OID, retry immediately
+		scrape(1, 3, 3) // cache the successful result
+	})
+}
+
 func TestForkedPrecheckSkipsDatabaseList(t *testing.T) {
 	var seenQueries []string
 	version := int64(180007)
@@ -373,13 +444,13 @@ func TestForkedPrecheckSkipsDatabaseList(t *testing.T) {
 			switch query {
 			case postgresForkedMetadataSQL:
 				return &stubRows{
-					columns: []string{"version", "database", "username", "recovery", "namespaces", "extensions"},
-					values:  [][]driver.Value{{version, "appdb", "monitor", false, "{public,app}", extensions}},
+					columns: []string{"version", "database", "username", "recovery", "database_oid", "namespaces", "extensions"},
+					values:  [][]driver.Value{{version, "appdb", "monitor", false, int64(42), "{public,app}", extensions}},
 				}, nil
 			case postgresMetadataSQL:
 				return &stubRows{
-					columns: []string{"version", "database", "username", "recovery", "databases", "namespaces", "extensions"},
-					values:  [][]driver.Value{{version, "appdb", "monitor", false, "{postgres,appdb}", "{public,app}", extensions}},
+					columns: []string{"version", "database", "username", "recovery", "database_oid", "databases", "namespaces", "extensions"},
+					values:  [][]driver.Value{{version, "appdb", "monitor", false, int64(42), "{postgres,appdb}", "{public,app}", extensions}},
 				}, nil
 			default:
 				return nil, fmt.Errorf("unexpected query: %s", query)

@@ -40,6 +40,14 @@ Filtering temporary schema names would still let unrelated business schemas or e
 
 On PostgreSQL 18.7, the 300-second query ran once across seven scrapes that included creating a business schema, creating a first temporary table, installing and removing an unreferenced extension, and dropping the business schema. Its call count advanced from one to seven. Adding and removing a referenced schema or extension each rebuilt the plan, as did a configuration reload.
 
+### Same-name database replacement {#database-replacement}
+
+**v1.7.1 candidate, decided and verified locally on 2026-12-09.** Replacing a database between scrapes can preserve both its name and every eligible query branch. In that case a 300-second table-size collector could still report tables from the old database. A cached false predicate or a pending retry could also suppress metrics in the new database.
+
+Each PostgreSQL precheck now reads the current database's OID from `pg_catalog.pg_database` in the existing metadata query. Only a completely decoded row updates the recorded identity. An OID change rebuilds the plan before collection in that same pass, discarding the old query results, predicate caches, failure backoff and per-query statistics. This works for a direct connection and for an already discovered database even when the primary sees the same list of database names. Discovered databases look up only their own OID and still skip database enumeration.
+
+The OID identifies a database object within one cluster. An in-place restore into the same object keeps its identity. Collectors running on the primary connection, such as `pg_db` and `pg_size`, refresh observations of other databases on their own TTLs. The candidate was tested locally with direct and discovered connections on PostgreSQL 18.7. Tagging, packaging, deployment and production verification are pending.
+
 ### PgBouncer 1.26 login statistics {#pgbouncer-login-stats}
 
 **Shipped in v1.7.0.** Decision on 2026-12-04, verified against PgBouncer 1.24.1, 1.25.1, and 1.26.1 and shipped in v1.7.0 (`364287d`). Production deployment and production-load verification remain separate.

@@ -317,7 +317,9 @@ Version numbers follow PostgreSQL `server_version_num` rules:
 2. **Collect:** return a cached result while its TTL is valid. Otherwise, evaluate predicates and run the main SQL within the shared timeout. Convert the complete result to metrics before publishing it.
 3. **Handle failure:** a normal collector error omits its result and increments its query error count. A fatal collector error stops further collection on that database and marks that database scrape as failed. A failure on the main target also sets `pg_up` to 0. Other discovered databases can still be collected.
 
-Through v1.7.0, any change in schema or extension membership invalidates the database’s collector plan. In the v1.7.1 candidate, these changes trigger a rebuild only when a configured query branch gains or loses eligibility. Unrelated schema or extension changes preserve long-lived caches and query statistics. A version, database, username or recovery-state change, or a successful configuration reload, still invalidates the plan. Rebuilding resets that database’s collector caches and query statistics. [Collector selection](/design/target-state-contracts/#metadata-eligibility)
+Through v1.7.0, any change in schema or extension membership invalidates the database’s collector plan. In the v1.7.1 candidate, these changes trigger a rebuild only when a configured query branch gains or loses eligibility. Unrelated schema or extension changes preserve long-lived caches and query statistics. A version, database name, username or recovery-state change, or a successful configuration reload, still invalidates the plan. [Collector selection](/design/target-state-contracts/#metadata-eligibility)
+
+The v1.7.1 candidate also detects a replacement database with the same name by its PostgreSQL OID. On the first successful precheck after replacement, both direct and auto-discovered connections rebuild that database’s collectors before use. This resets cached results, predicate decisions, failure backoff and per-query statistics. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
 
 ## Tag System {#tag-system}
 
