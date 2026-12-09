@@ -16,7 +16,7 @@ summary: "How SQL collection responds to cancellation, and how the unreleased HT
 
 ## Overlapping HTTP scrapes after v1.7.0 {#shared-scrapes}
 
-**Decision and verification date: 2026-12-09. Status: implemented locally, unreleased.** This amendment covers the HTTP metrics handler for PostgreSQL and PgBouncer, based on `main` at `6c5bfa3`. Merge, tag, package publication and production verification are pending.
+**Decided and verified on 2026-12-09. Merged into local `main`, awaiting release.** Commit `f03c474` changes the HTTP metrics handler for PostgreSQL and PgBouncer. The candidate passed a temporary test-cluster deployment. Tagging, package publication, production deployment and production verification are pending.
 
 Seven synchronized scrapers can reach an exporter in the same millisecond. In v1.6.0 through v1.7.0 only two requests could enter. Increasing the limit alone let each admitted request repeat the database precheck and any uncached SQL. With a 120 ms uncached collector and a 350 ms request budget, five waves of seven requests produced only ten successful responses even with sixteen slots.
 
@@ -27,6 +27,8 @@ Each reader has its own deadline. The shared pass has a 30-second budget from it
 The request bound leaves room for overlapping waves and slow writes while keeping the number of encoders and retained snapshots finite. There is no background refresh or cross-pass response cache. Using promhttp coalescing at the encoding stage would miss the database work and could keep a completed snapshot available to later requests until the last writer finishes.
 
 PostgreSQL 18.7 and PgBouncer 1.26.1 each returned 35 successful responses across five waves of seven clients using the bundled configuration. With a separate uncached 120 ms PostgreSQL query, all 35 requests succeeded under both 350 ms and 5 s reader budgets. PostgreSQL logged five executions in each run.
+
+Seven clock-synchronized VictoriaMetrics servers scraped seven targets on their existing ten-second schedules. Over five minutes, successful PostgreSQL scrapes rose from 420 of 1,470 to 1,470 of 1,470, and PgBouncer scrapes from 615 of 1,470 to 1,470 of 1,470. All seven servers had fresh `pg:ins:buf_write_rate1m` series for every target. The original binaries were restored and all fourteen services passed their health checks.
 
 ## v1.6.0 decision {#decision}
 
