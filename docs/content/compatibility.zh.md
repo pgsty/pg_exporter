@@ -36,6 +36,10 @@ v1.7.0 正式版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、`gol
 
 升级 Exporter 和升级 PostgreSQL 大版本，可能改变指标契约的不同部分。以下对照以 [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config)、[`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config)、[`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config)、[`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config) 与 [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config) 标签中的内置 SQL 采集器为准，包含各列的 `rename` 映射；列出的是实际导出的指标名，不只是 PostgreSQL 视图列名或 YAML 文件名。自定义采集器与业务告警规则仍需单独检查。
 
+### Exporter v1.7.1 → v1.7.2 {#go-1275}
+
+v1.7.2 的程序使用 Go 1.27.5 构建。默认和 PostgreSQL 9.x 采集器配置均与 v1.7.1 逐字节一致，现有启动参数、指标名、标签和抓取设置均可沿用。[v1.7.2 发布说明](/zh/release/v1.7.2/)
+
 ### Exporter v1.7.0 → v1.7.1 {#shared-scrapes}
 
 v1.7.1 二进制（`2681679`）已以普通监控角色在 PostgreSQL 9.1–9.6 和 10–19 共 16 个版本上通过主库、流复制备库及自动发现检查。指标名、标签键与指标类型沿用 v1.7.0。

@@ -10,7 +10,7 @@ search_keywords: [pg_exporter, postgres exporter, PostgreSQL monitoring, PgBounc
 search_boost: 1.6
 ---
 
-PG Exporter collects PostgreSQL and PgBouncer metrics for Prometheus. These manuals cover **v{{< param version >}}**. [Architecture overview](/) · [Changes in v1.7.1](/compatibility/#shared-scrapes) · [Downloads](/download/)
+PG Exporter collects PostgreSQL and PgBouncer metrics for Prometheus. These manuals cover **v{{< param version >}}**. [Architecture overview](/) · [v1.7.2 release notes](/release/v1.7.2/) · [Downloads](/download/)
 
 ## Start here {#start-here}
 

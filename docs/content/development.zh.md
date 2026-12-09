@@ -28,7 +28,7 @@ PG Exporter 将 SQL 和指标定义放在 YAML 中，由 Go 运行时加载定�
 
 ## 工具链 {#toolchain}
 
-`go.mod` 声明的最低 Go 版本在 `main` 分支上为 **1.27.5**，在 `v1.7.1` 标签上为 **1.27.4**。以下命令构建已发布的标签。
+从源码构建 v1.7.2 需要 **Go 1.27.5** 或更高版本。
 
 ```bash
 git clone --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git

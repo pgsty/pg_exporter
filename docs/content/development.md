@@ -28,7 +28,7 @@ The user manuals describe the **v{{< param version >}}** source. The separate `s
 
 ## Toolchain {#toolchain}
 
-The minimum Go version in `go.mod` is **1.27.5** on `main` and **1.27.4** at tag `v1.7.1`. The following commands build the published tag.
+Building v1.7.2 from source requires **Go 1.27.5** or later.
 
 ```bash
 git clone --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git

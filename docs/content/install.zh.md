@@ -35,7 +35,7 @@ RPM 用 `sudo dnf install ./<package>.rpm` 安装，DEB 用 `sudo apt install ./
 
 | 安装来源 | 服务单元或程序 | 配置 |
 |:---|:---|:---|
-| GitHub RPM / DEB（`1.7.1-1`） | RPM 为 `/usr/lib/systemd/system/pg_exporter.service`<br>DEB 为 `/lib/systemd/system/pg_exporter.service` | 两份配置文件均为 `0700 prometheus:prometheus`。 |
+| GitHub RPM / DEB（`1.7.2-1`） | RPM 为 `/usr/lib/systemd/system/pg_exporter.service`<br>DEB 为 `/lib/systemd/system/pg_exporter.service` | 两份配置文件均为 `0700 prometheus:prometheus`。 |
 | `pigsty-infra` RPM / DEB（`1.6.1-1PGSTY`） | 两者均为 `/usr/lib/systemd/system/pg_exporter.service` | 两份文件的权限均为 `0640`。YAML 属于 `root:prometheus`，环境文件属于 `root:root`。 |
 | 发布压缩包 | 根目录下的 `pg_exporter`（Windows 为 `pg_exporter.exe`） | 根目录含 `pg_exporter.yml` 和 `LICENSE`，另附 `package/pg_exporter.default` 和 `package/pg_exporter.service` 两个模板。 |
 | 容器镜像 | `/bin/pg_exporter`，默认以 root 运行 | 自定义采集器可只读挂载到 `/etc/pg_exporter.yml`。通过容器环境变量传入运行设置。 |

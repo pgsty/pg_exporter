@@ -11,7 +11,7 @@ PG Exporter v{{< param version >}} 在 [`config/`](https://github.com/pgsty/pg_e
 
 文件名前缀只负责排序，并不是指标名。一个文件可以为同一指标命名空间定义多个版本或角色分支。PG Exporter 在首次抓取时根据目标实例信息选择符合条件的分支；对真实目标访问 [`GET /explain`](/zh/api/#get-explain)，即可查看最终执行计划。
 
-按指标名称跨版本分支去重，v1.7.1 定义了 **97 个分支、59 个采集器命名空间、462 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
+按指标名称跨版本分支去重，v1.7.2 定义了 **97 个分支、59 个采集器命名空间、462 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
 
 自 v1.7.0 起，PgBouncer 1.26+ 增加两个按 `datname` 区分数据库的指标（较 v1.6.1 的 96 个分支、460 个指标名新增 1 个分支与 2 个指标）：`pgbouncer_stat_total_client_login_count` 是成功登录次数的计数器，`pgbouncer_stat_avg_client_login_count` 是上个统计周期平均每秒登录次数的 Gauge。更新采集器 YAML 后重载即可采集；手工合并时，需要同时加入 `pgbouncer_stat_126` 分支，并为 `pgbouncer_stat_124` 设置 `max_version: 12600`。此外，`pg_table`、`pg_index` 与 `pg_seq` 改由 PostgreSQL 标准统计视图读取指标，撤销 `pg_index` 或 `pg_sequence` 的直接目录权限不会导致关系指标缺失。[PgBouncer 登录统计](/zh/design/target-state-contracts/#pgbouncer-login-stats) · [预检与多库调度](/zh/design/precheck-and-discovery-scheduling/#decisions)
 

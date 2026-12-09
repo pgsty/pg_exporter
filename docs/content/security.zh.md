@@ -152,7 +152,7 @@ scrape_configs:
 
 ## 保护配置文件 {#protect-configuration-files}
 
-在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.7.1 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
+在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.7.2 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
 
 在 PG13+ 上，默认指标 `pg_meta_info` 会将 `primary_conninfo` 的值作为标签导出。请将复制密码放在 PostgreSQL 操作系统账号可读的密码文件中。若要从指标中移除上游连接设置，可将实际使用的 `pg_meta` 分支中的 `primary_conninfo` 列设为 `usage: DISCARD` 后重载 YAML。这会改变该指标的标签集。[该版本的采集器定义](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 
@@ -173,4 +173,6 @@ curl --cacert /etc/prometheus/ca/pg_exporter-ca.crt \
 
 ## 工具链安全更新 {#toolchain-security-updates}
 
-v1.6.1 使用 Go 1.27.4 与更新后的依赖（包括 `x/net` 0.62.0）；v1.7.0 使用 Go 1.27.4 并将 `x/net` 升至 0.63.0、`x/crypto` 升至 0.59.0、`exporter-toolkit` 升至 0.21.0、`prometheus/common` 升至 0.74.0。两者均保留 v1.5.0 已记录的安全修复。[发布安全说明](/zh/release/v1.5.0/#security-updates)列出了纳入的 CVE 修复，并区分静态符号／包匹配与未导入模块的公告。升级时替换重新构建的二进制及配套采集器配置；仅更新主机编译器不会修复已有二进制。
+v1.7.2 的二进制内置 Go 1.27.5 运行时，模块清单将 `x/crypto` 和 `x/net` 分别升至 v0.60.0 和 v0.64.0。从 v1.7.1 升级时，替换二进制、软件包或容器镜像即可。现有采集器配置可继续使用。[v1.7.2 发布说明](/zh/release/v1.7.2/)
+
+v1.6.1 使用 Go 1.27.4 与更新后的依赖（包括 `x/net` 0.62.0）；v1.7.0 使用 Go 1.27.4 并将 `x/net` 升至 0.63.0、`x/crypto` 升至 0.59.0、`exporter-toolkit` 升至 0.21.0、`prometheus/common` 升至 0.74.0。两者均保留 v1.5.0 已记录的安全修复。[发布安全说明](/zh/release/v1.5.0/#security-updates)列出了纳入的 CVE 修复，并区分静态符号／包匹配与未导入模块的公告。

@@ -35,7 +35,7 @@ Both Linux package sources install `/usr/bin/pg_exporter` and run the service as
 
 | Installation | Service unit or executable | Configuration |
 |:---|:---|:---|
-| GitHub RPM / DEB (`1.7.1-1`) | RPM `/usr/lib/systemd/system/pg_exporter.service`<br>DEB `/lib/systemd/system/pg_exporter.service` | Both configuration files are `0700 prometheus:prometheus`. |
+| GitHub RPM / DEB (`1.7.2-1`) | RPM `/usr/lib/systemd/system/pg_exporter.service`<br>DEB `/lib/systemd/system/pg_exporter.service` | Both configuration files are `0700 prometheus:prometheus`. |
 | `pigsty-infra` RPM / DEB (`1.6.1-1PGSTY`) | `/usr/lib/systemd/system/pg_exporter.service` for both | Both files are `0640`. The YAML is owned by `root:prometheus`, the environment file by `root:root`. |
 | Release archive | `pg_exporter` at the archive root (`pg_exporter.exe` on Windows) | `pg_exporter.yml` and `LICENSE` at the root, with templates in `package/pg_exporter.default` and `package/pg_exporter.service`. |
 | Container image | `/bin/pg_exporter`, running as root by default | Mount custom collectors read-only at `/etc/pg_exporter.yml`. Pass service settings as container environment variables. |

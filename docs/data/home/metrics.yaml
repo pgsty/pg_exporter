@@ -1,4 +1,4 @@
-# Product facts verified against the v1.7.1 tag (4a5d241) on 2026-12-09.
+# Product facts verified against the v1.7.2 tag (bea829e) on 2026-12-09.
 # These values describe the configuration, not the output of one scrape.
 # Count distinct <collector name>_<renamed column or SQL column> for GAUGE,
 # COUNTER, and HISTOGRAM columns in pg_exporter.yml. Each SQL
@@ -14,7 +14,7 @@ collector_files: 58
 postgres_range: "10-19"
 
 # Tagged releases with notes in each language.
-tagged_versions: 40
+tagged_versions: 41
 
 # Version described by the homepage and manuals. Published files use data/download/.
-release_version: "v1.7.1"
+release_version: "v1.7.2"
