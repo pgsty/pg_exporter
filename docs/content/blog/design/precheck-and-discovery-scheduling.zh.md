@@ -32,7 +32,7 @@ summary: "已随 v1.7.0 发布：采用单往返预检、连接错峰回收和�
 - 主目标（或任何设置了 `onDatabaseChange` 回调的 `Server`）继续包含 `pg_database` 子查询（`postgresMetadataSQL`）。
 - 自动发现子库（`Forked == true` 且 `onDatabaseChange == nil`）使用去掉 `pg_database` 子查询的 `postgresForkedMetadataSQL`，不再扫描 `pg_database` 或计算库列表 diff，仅在 `s.Databases` 记录自身库名。
 
-在 v1.7.1 候选版中，自动发现的子库会在这次往返中从 `pg_database` 查自己的 OID。常规自动发现仍只在主连接上枚举其他数据库。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
+在 v1.7.1 中，自动发现的子库会在这次往返中从 `pg_database` 查自己的 OID。常规自动发现仍只在主连接上枚举其他数据库。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
 
 **部分失败与超时契约：**
 

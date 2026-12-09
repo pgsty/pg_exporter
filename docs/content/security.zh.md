@@ -152,7 +152,7 @@ scrape_configs:
 
 ## 保护配置文件 {#protect-configuration-files}
 
-在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.7.0 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
+在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.7.1 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
 
 在 PG13+ 上，默认指标 `pg_meta_info` 会将 `primary_conninfo` 的值作为标签导出。请将复制密码放在 PostgreSQL 操作系统账号可读的密码文件中。若要从指标中移除上游连接设置，可将实际使用的 `pg_meta` 分支中的 `primary_conninfo` 列设为 `usage: DISCARD` 后重载 YAML。这会改变该指标的标签集。[该版本的采集器定义](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 

@@ -5,7 +5,7 @@
 # Only pinned channels interpolate ${version} and ${tag}; the rolling repository
 # and Pigsty channels stay bound to a moving target on purpose.
 repo: pgsty/pg_exporter
-version: "1.7.0"
+version: "1.7.1"
 published: true
 channels:
   - id: packages
@@ -243,15 +243,15 @@ channels:
       发布压缩包、软件包及其 SHA-256 摘要。在 macOS 上使用 `shasum -a 256 <文件>`
       与对应条目比对。
     checksums: |
-      1624b1ca93cb2b8463b5d351c6ddb7c71fff93a9a49c75bedce415885eb942e7  pg-exporter-1.7.0-1.aarch64.rpm
-      6b91231129ebf037de7f0d46c920af70569dcbf10b38276a2a3a6cd48a222a10  pg-exporter-1.7.0-1.ppc64le.rpm
-      1ee490ab43fc3fa87d41444d8440ae4ef75119cf5fc2c34bc2a4920818887320  pg-exporter-1.7.0-1.x86_64.rpm
-      6e1f40cff7de82f6685b91b70214e8162ff50dc27f894698b8d67e5eaf13a2dc  pg-exporter_1.7.0-1_amd64.deb
-      00be2ff9adc54283a5523814bc1b7449bfa8db531d0b0546e5830a3104db31a2  pg-exporter_1.7.0-1_arm64.deb
-      5b92cab9be950a905b3ec2a8b150046b7de501bf9de6996bec89f682e455aeaa  pg-exporter_1.7.0-1_ppc64le.deb
-      b1d6554786390e42408f0ee838c50aaf1f122c5160d39ba34fc2850573407bf5  pg_exporter-1.7.0.darwin-amd64.tar.gz
-      6a1c26ea94ee39928b64fd329b39667e64a5edaa354bba5aa72f878362122223  pg_exporter-1.7.0.darwin-arm64.tar.gz
-      0d87c0a739e3ea820276568b678672ebf81c9ed34bec5044d1ba20ea5d0860ff  pg_exporter-1.7.0.linux-amd64.tar.gz
-      57b62612cb75340b6a2ba2790ae50682b63635494129858724631588eff5975d  pg_exporter-1.7.0.linux-arm64.tar.gz
-      c9da0da9e6637d028e9576148a3fcbf404c6a5e11d4d9b7ec7ed07774dfad3bd  pg_exporter-1.7.0.linux-ppc64le.tar.gz
-      60d1c919e1d1221aa8f8491fd4e5938656213614b26b43fafb9381c9bcc5cdf1  pg_exporter-1.7.0.windows-amd64.tar.gz
+      b4914bb8c3874d2b45453cb0b245206933b223ce146c5b6445fa12f04220c42c  pg-exporter-1.7.1-1.aarch64.rpm
+      22593463bb0fe8e1631086e7538401d23a23d4167868966743177ee0137ea258  pg-exporter-1.7.1-1.ppc64le.rpm
+      004232116e1a9a5f63dbd9f6f77cae16078efed5ae9f8b6f37a6b69b592cadd2  pg-exporter-1.7.1-1.x86_64.rpm
+      fe5d30d1fb1e2959e37979ce8f410518c2a0ec2feefedecce79f74cdccffb4f6  pg-exporter_1.7.1-1_amd64.deb
+      0bd94fb7ea3da0fb5e363b468bc86759eb3b9ebb053d3bd312ff98e947af8652  pg-exporter_1.7.1-1_arm64.deb
+      03411d6bdd36964e864e472352f3fced3e70cf8b3653c61ed990f8d8f1ec54c5  pg-exporter_1.7.1-1_ppc64le.deb
+      1bf6343107da1eb5505505fcc33e3a5e2429f868f289a68cb33b3235211a6385  pg_exporter-1.7.1.darwin-amd64.tar.gz
+      b6e531f6706c9375b2d68c4aa2191dd0ce7db24e0d7e64a97bef3921b4a09f44  pg_exporter-1.7.1.darwin-arm64.tar.gz
+      aa8c10c4fcf48b295fc39a33689665569568a2dd3112cb3a46c47d60a4ec9b3d  pg_exporter-1.7.1.linux-amd64.tar.gz
+      98ea99d477c67fdf6788979debdb5cbe78d5f502f6d479f745f3e5d764f12c7c  pg_exporter-1.7.1.linux-arm64.tar.gz
+      572a46145c2210417cb19228532451d7ba8e19d6bdce1ce16a5b772aa0517905  pg_exporter-1.7.1.linux-ppc64le.tar.gz
+      97c957f408b615e53ae5ad4ca3944cbc521877219efc855adf2ecc35b66a263a  pg_exporter-1.7.1.windows-amd64.tar.gz

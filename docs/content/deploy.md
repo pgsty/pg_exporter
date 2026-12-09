@@ -97,7 +97,7 @@ Beyond `/metrics`, the `/reload`, `/explain`, and `/stat` management endpoints l
 
 ## Systemd Deployment (RPM/DEB packages) {#systemd-deployment-rpmdeb-packages}
 
-The packaged service runs `/usr/bin/pg_exporter` as `prometheus` and loads collectors from `/etc/pg_exporter.yml`. In the v1.7.0 GitHub release, the DEB installs the unit under `/lib/systemd/system/` and the RPM uses `/usr/lib/systemd/system/`. The `1.6.1-1PGSTY` packages in `pigsty-infra` use `/usr/lib/systemd/system/` for both formats. Run `systemctl show -p FragmentPath pg_exporter` to find the loaded unit. See the [package file layout](/install/#file-layout).
+The packaged service runs `/usr/bin/pg_exporter` as `prometheus` and loads collectors from `/etc/pg_exporter.yml`. In the v1.7.1 GitHub release, the DEB installs the unit under `/lib/systemd/system/` and the RPM uses `/usr/lib/systemd/system/`. The `1.6.1-1PGSTY` packages in `pigsty-infra` use `/usr/lib/systemd/system/` for both formats. Run `systemctl show -p FragmentPath pg_exporter` to find the loaded unit. See the [package file layout](/install/#file-layout).
 
 Edit `/etc/default/pg_exporter` to set the target URL and any environment settings, such as `PG_EXPORTER_INCLUDE_DATABASE`. The unit passes `PG_EXPORTER_OPTS` to the binary for command-line flags such as `--log.level` and `--web.config.file`. Package upgrades preserve local edits to the environment and collector files.
 

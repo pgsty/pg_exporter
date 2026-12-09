@@ -97,7 +97,7 @@ export PG_EXPORTER_URL='postgres://monitor@db.example.com:5432/postgres?sslmode=
 
 ## Systemd 部署（RPM/DEB 包） {#systemd-deployment-rpmdeb-packages}
 
-软件包服务以 `prometheus` 用户运行 `/usr/bin/pg_exporter`，从 `/etc/pg_exporter.yml` 加载采集器。GitHub 发布的 v1.7.0 DEB 将服务单元安装到 `/lib/systemd/system/`，RPM 使用 `/usr/lib/systemd/system/`。`pigsty-infra` 仓库的 `1.6.1-1PGSTY` 两种包均使用 `/usr/lib/systemd/system/`。执行 `systemctl show -p FragmentPath pg_exporter` 可查看实际加载的单元，详见[软件包文件布局](/zh/install/#file-layout)。
+软件包服务以 `prometheus` 用户运行 `/usr/bin/pg_exporter`，从 `/etc/pg_exporter.yml` 加载采集器。GitHub 发布的 v1.7.1 DEB 将服务单元安装到 `/lib/systemd/system/`，RPM 使用 `/usr/lib/systemd/system/`。`pigsty-infra` 仓库的 `1.6.1-1PGSTY` 两种包均使用 `/usr/lib/systemd/system/`。执行 `systemctl show -p FragmentPath pg_exporter` 可查看实际加载的单元，详见[软件包文件布局](/zh/install/#file-layout)。
 
 编辑 `/etc/default/pg_exporter`，设置目标 URL 以及 `PG_EXPORTER_INCLUDE_DATABASE` 等环境变量。`--log.level`、`--web.config.file` 等命令行参数通过 `PG_EXPORTER_OPTS` 传给程序。升级软件包时，环境文件与采集器配置的本地修改会保留。
 

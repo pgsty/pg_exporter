@@ -282,7 +282,7 @@ params:
   version: 1.7.1
   metric_definitions: 462
   collector_files: 58
-  tagged_versions: 39
+  tagged_versions: 40
   copyright:
     authors: '[PG Exporter Contributors](https://github.com/pgsty/pg_exporter) · Documentation licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)'
     from_year: 2018

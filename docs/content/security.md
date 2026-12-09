@@ -152,7 +152,7 @@ scrape_configs:
 
 ## Protect Configuration Files {#protect-configuration-files}
 
-On Linux, preserve the permissions set by your package. GitHub v1.7.0 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
+On Linux, preserve the permissions set by your package. GitHub v1.7.1 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
 
 On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 

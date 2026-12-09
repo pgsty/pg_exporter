@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:9630/metrics |
 
 ## 完整清单 {#complete-inventory}
 
-下表的文件链接指向已发布的 v{{< download-version >}} 配置。在 v1.7.1 源码中，PgBouncer 的 fatal 查询 `SHOW LISTS` 使用 1 秒 TTL。[缓存行为](/zh/config/#cache-control-ttl)
+下表的文件链接指向已发布的 v{{< download-version >}} 配置。在 v1.7.1 中，PgBouncer 的 fatal 查询 `SHOW LISTS` 使用 1 秒 TTL。[缓存行为](/zh/config/#cache-control-ttl)
 
 | 文件 | 命名空间 | 范围与前置条件 |
 |:---|:---|:---|

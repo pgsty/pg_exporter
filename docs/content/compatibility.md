@@ -36,7 +36,7 @@ The v1.7.0 release passes the full race and Go 1.21 HTTP-mux suites, `golangci-l
 
 An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), and [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
 
-### v1.7.1 candidate (unreleased) {#shared-scrapes}
+### Exporter v1.7.0 → v1.7.1 {#shared-scrapes}
 
 The v1.7.1 binary at `2681679` passed primary, streaming-standby and auto-discovery checks as a non-superuser on all 16 versions from PostgreSQL 9.1–9.6 and 10–19. Metric names, label keys and types carry over from v1.7.0.
 

@@ -11,10 +11,10 @@ summary: "Database identity, health probes and collector selection, including ca
 
 > The original contract shipped in **v1.5.0**, the health-probe amendment in **v1.6.0**, and startup PostgreSQL application names plus PgBouncer 1.26+ login statistics in **v1.7.0**.<br>
 > The original decision dates to 2026-10-23. The health-probe amendment was decided and verified on 2026-11-09, and the v1.7.0 amendments on 2026-12-04 (verified at release `364287d` on 2026-12-06).<br>
-> **Scope:** v1.5.0 (`1891254`), v1.6.0 (`6bee809`), and v1.7.0 (`364287d`). Covers target URL handling and database identity, metadata-driven collector selection, HTTP health snapshots, YAML durations, metrics-route validation, startup `application_name`, and PgBouncer 1.26+ stats.<br>
-> **Delivery:** Tags `v1.5.0`, `v1.6.0`, and `v1.7.0` and their GitHub Release packages, archives, checksums, and Docker images are published. Production deployment and production-load verification remain separate.
+> **Scope:** v1.5.0 (`1891254`), v1.6.0 (`6bee809`), v1.7.0 (`364287d`), and v1.7.1 (`4a5d241`). Covers target URL handling and database identity, metadata-driven collector selection, HTTP health snapshots, YAML durations, metrics-route validation, startup `application_name`, and PgBouncer 1.26+ stats.<br>
+> **Delivery:** Tags `v1.5.0`, `v1.6.0`, `v1.7.0`, and `v1.7.1` and their GitHub Release packages, archives, checksums, and Docker images are published. Production deployment and production-load verification remain separate.
 
-> The v1.7.1 amendments covering collector eligibility and database OIDs were merged into local `main` and verified at `2681679` on 2026-12-09. Release publication is pending.
+> The v1.7.1 amendments covering collector eligibility and database OIDs were verified at `2681679` and shipped on 2026-12-09. [v1.7.1 release](/release/v1.7.1/)
 
 ## Target identity {#target-identity}
 
@@ -32,7 +32,7 @@ When `PG_EXPORTER_URL_FILE` is selected, empty or whitespace-only contents must 
 
 ### Preserve plans across unrelated catalog changes {#metadata-eligibility}
 
-**Decided and verified on 2026-12-09. Merged into local `main`, awaiting release.** In the v1.7.1 candidate, commit `78e6630` changes PostgreSQL prechecks for the main and discovered databases. Tagging, package publication, production deployment and production verification are pending.
+**Decided and verified on 2026-12-09. Shipped in v1.7.1.** Commit `78e6630` changes PostgreSQL prechecks for the main and discovered databases.
 
 Creating the first temporary table in a backend can add namespaces to `pg_namespace`. Previously, that alone could discard a five-minute collector result and reset its call count on the next scrape. The same could happen after an unrelated business schema or extension was added or removed.
 
@@ -44,11 +44,11 @@ On PostgreSQL 18.7, the 300-second query ran once across seven scrapes that incl
 
 ### Same-name database replacement {#database-replacement}
 
-**v1.7.1 candidate, decided and verified locally on 2026-12-09.** Replacing a database between scrapes can preserve both its name and every eligible query branch. In that case a 300-second table-size collector could still report tables from the old database. A cached false predicate or a pending retry could also suppress metrics in the new database.
+**Shipped in v1.7.1. Decided and verified on 2026-12-09.** Replacing a database between scrapes can preserve both its name and every eligible query branch. In that case a 300-second table-size collector could still report tables from the old database. A cached false predicate or a pending retry could also suppress metrics in the new database.
 
 Each PostgreSQL precheck now reads the current database's OID from `pg_catalog.pg_database` in the existing metadata query. Only a completely decoded row updates the recorded identity. An OID change rebuilds the plan before collection in that same pass, discarding the old query results, predicate caches, failure backoff and per-query statistics. This works for a direct connection and for an already discovered database even when the primary sees the same list of database names. Discovered databases look up only their own OID and still skip database enumeration.
 
-The OID identifies a database object within one cluster. An in-place restore into the same object keeps its identity. Collectors running on the primary connection, such as `pg_db` and `pg_size`, refresh observations of other databases on their own TTLs. On PostgreSQL 18.7, direct and discovered connections each returned only the new table on the first scrape for both identical and differing schema sets. Tagging, packaging, deployment and production verification are pending.
+The OID identifies a database object within one cluster. An in-place restore into the same object keeps its identity. Collectors running on the primary connection, such as `pg_db` and `pg_size`, refresh observations of other databases on their own TTLs. On PostgreSQL 18.7, direct and discovered connections each returned only the new table on the first scrape for both identical and differing schema sets.
 
 ### PgBouncer 1.26 login statistics {#pgbouncer-login-stats}
 

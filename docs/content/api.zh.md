@@ -64,7 +64,7 @@ v1.6.0 至 v1.7.0 每个 exporter 最多同时接纳两个指标请求，每个�
 
 中断轮次不增加 `pg_exporter_scrape_error_count` 和 `pg_exporter_server_scrape_error_count`，轮次汇总日志为 INFO `interrupted`；查询错误计数与 fatal 查询的 ERROR 日志仍然保留。因此，恰好与轮次中断重叠的真实失败可能不计入这两个轮次计数。轮次正常完成时，连接／预检失败和 fatal 查询失败（包括自身超时）仍按错误计数；非 fatal 失败仍体现在查询级计数中。
 
-负数 timeout 的 fatal 采集器若被抓取取消，会按完整结果 TTL 缓存失败，后续抓取可能持续报告 `pg_up 0`。建议 fatal 采集器使用正数 timeout。 其他长 TTL 失败按候选版的退避规则重试。[v1.7.1 失败重试](/zh/design/scrape-lifetime/#failure-retry)
+负数 timeout 的 fatal 采集器若被抓取取消，会按完整结果 TTL 缓存失败，后续抓取可能持续报告 `pg_up 0`。建议 fatal 采集器使用正数 timeout。其他长 TTL 查询失败后按 v1.7.1 的退避规则重试。[v1.7.1 失败重试](/zh/design/scrape-lifetime/#failure-retry)
 
 ### 自监控指标 {#self-monitoring-metrics}
 

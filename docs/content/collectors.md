@@ -49,7 +49,7 @@ The `pg_db` collector reads `pg_stat_database.xact_commit` and labels each datab
 
 ## Complete Inventory {#complete-inventory}
 
-The file links open the published v{{< download-version >}} bundle. In the v1.7.1 source, the fatal PgBouncer `SHOW LISTS` query has a one-second TTL. [Cache behavior](/config/#cache-control-ttl)
+The file links open the published v{{< download-version >}} bundle. In v1.7.1, the fatal PgBouncer `SHOW LISTS` query has a one-second TTL. [Cache behavior](/config/#cache-control-ttl)
 
 | File | Namespace | Scope and requirement |
 |:---|:---|:---|
