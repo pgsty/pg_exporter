@@ -14,7 +14,7 @@ import (
 
 // Build metadata injected via -ldflags in Makefile, Dockerfile, and .goreleaser.yml.
 var (
-	Version   = "v1.7.1"
+	Version   = "v1.7.2"
 	Branch    = "main"
 	Revision  = "HEAD"
 	BuildDate = "unknown"
