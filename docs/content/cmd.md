@@ -7,7 +7,7 @@ icon: fa-solid fa-terminal
 categories: [Reference]
 ---
 
-This page lists flags and environment variables for stable PG Exporter
+This page lists flags and environment variables for PG Exporter
 **v{{< param version >}}**. Use it to choose process flags and environment variables;
 use [Collector Configuration](/config/) for the YAML and SQL metric schema.
 

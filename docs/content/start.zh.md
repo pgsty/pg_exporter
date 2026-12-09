@@ -18,7 +18,7 @@ search_boost: 1.5
 下载 Linux 压缩包，校验后安装可执行文件和采集器配置。其他平台、软件包和 Docker 的安装方式见[下载页](/zh/download/)。
 
 ```bash {copy="all"}
-VERSION={{< param version >}}
+VERSION={{< download-version >}}
 ARCHIVE="pg_exporter-${VERSION}.linux-amd64.tar.gz"
 RELEASE="https://github.com/pgsty/pg_exporter/releases/download/v${VERSION}"
 curl -fLO "$RELEASE/$ARCHIVE" &&
@@ -31,7 +31,7 @@ sudo install -m 0644 "pg_exporter-${VERSION}/pg_exporter.yml" /etc/pg_exporter.y
 pg_exporter --version
 ```
 
-校验成功时会显示 `OK`。以 v1.7.0 为例，Linux amd64 版本会输出 `pg_exporter v1.7.0 (built with go1.27.4 on linux/amd64)`。
+校验成功时会显示 `OK`。使用上面的压缩包时，版本输出应以 `pg_exporter v{{< download-version >}}` 开头，并标明平台为 `linux/amd64`。
 
 ## 创建监控用户 {#create-monitoring-user}
 

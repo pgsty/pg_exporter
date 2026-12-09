@@ -34,7 +34,7 @@ CREATE ROLE monitor
 GRANT pg_monitor TO monitor;
 ```
 
-In the v1.7.1 candidate, the monitoring role reads `datname` and `oid` from `pg_catalog.pg_database` on every PostgreSQL target. Standard catalog permissions allow this. If you restrict catalog access by column, grant any missing column in each monitored database. For example, a role already allowed to read `datname` can use `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`. The primary connection also reads `datallowconn` and `datistemplate` to list databases. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
+In v1.7.1, the monitoring role reads `datname` and `oid` from `pg_catalog.pg_database` on every PostgreSQL target. Standard catalog permissions allow this. If you restrict catalog access by column, grant any missing column in each monitored database. For example, a role already allowed to read `datname` can use `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`. The primary connection also reads `datallowconn` and `datistemplate` to list databases. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
 
 On PostgreSQL 10–13, the bundled subscription collector (since v1.5.0) also needs this column grant in the exporter’s **main connection database**, not merely in the databases owning subscriptions:
 
@@ -154,7 +154,7 @@ scrape_configs:
 
 On Linux, preserve the permissions set by your package. GitHub v1.7.0 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
 
-On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0120-pg_meta.yml)
+On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 
 Review custom labels before deployment. Database names, customer identifiers, tenant names, and SQL fingerprints can reach remote storage, alerts, and dashboards as Prometheus labels.
 

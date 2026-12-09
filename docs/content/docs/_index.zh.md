@@ -10,7 +10,7 @@ search_keywords: [pg_exporter, PostgreSQL 监控, PgBouncer, Prometheus, 指标�
 search_boost: 1.6
 ---
 
-PG Exporter 为 Prometheus 采集 PostgreSQL 与 PgBouncer 指标。你可以在[项目首页](/zh/)查看架构图。本文档对应 **[v{{< param version >}}](https://github.com/pgsty/pg_exporter/releases/tag/v{{< param version >}})**。
+PG Exporter 为 Prometheus 采集 PostgreSQL 与 PgBouncer 指标。本文档对应 **v{{< param version >}} 候选版**，当前已发布的二进制版本为 **v{{< download-version >}}**。[架构概览](/zh/) · [v1.7.1 变更](/zh/compatibility/#shared-scrapes) · [下载](/zh/download/)
 
 ## 从这里开始 {#start-here}
 

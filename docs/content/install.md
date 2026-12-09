@@ -20,7 +20,7 @@ cd ~/pigsty
 
 ## Release {#release}
 
-For a pinned version, choose an RPM, DEB, or archive from the [v{{< param version >}} release](https://github.com/pgsty/pg_exporter/releases/tag/v{{< param version >}}). The [download page](/download/) lists each file and its SHA-256 digest. On Debian POWER, the `ppc64el` package has a filename ending in `_ppc64le.deb`.
+For a pinned version, choose an RPM, DEB, or archive from the [v{{< download-version >}} release](https://github.com/pgsty/pg_exporter/releases/tag/v{{< download-version >}}). The [download page](/download/) lists each file and its SHA-256 digest. On Debian POWER, the `ppc64el` package has a filename ending in `_ppc64le.deb`.
 
 Download `checksums.txt` from the same release. On Linux, run `sha256sum -c checksums.txt --ignore-missing` in the download directory. Each downloaded file should report `OK`. On macOS, compare `shasum -a 256 <file>` with the matching digest.
 
@@ -94,8 +94,8 @@ sudo apt install -y pg-exporter
 The [official image](https://hub.docker.com/r/pgsty/pg_exporter) supports Linux amd64 and arm64. Pull the version you intend to deploy:
 
 ```bash
-docker pull pgsty/pg_exporter:{{< param version >}}
-docker run --rm pgsty/pg_exporter:{{< param version >}} --version
+docker pull pgsty/pg_exporter:{{< download-version >}}
+docker run --rm pgsty/pg_exporter:{{< download-version >}} --version
 ```
 
 The image includes `/etc/pg_exporter.yml`. Mount a replacement there for custom collectors. Auto-discovery is already enabled; set `PG_EXPORTER_AUTO_DISCOVERY=false` to disable it.
@@ -104,12 +104,12 @@ Use the [Docker deployment example](/deploy/#docker-deployment) to mount the con
 
 ## Build from Source {#build-from-source}
 
-Check out the release tag and use the Go version declared by its `go.mod` (Go 1.27.4 or later for v1.7.0):
+Check out the published tag and use the Go toolchain declared in its `go.mod`.
 
 ```bash
-git clone --depth 1 --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git pg_exporter-src
+git clone --depth 1 --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git pg_exporter-src
 cd pg_exporter-src
-go build -ldflags='-X pg_exporter/exporter.Version=v{{< param version >}}' -o /tmp/pg_exporter .
+go build -ldflags='-X pg_exporter/exporter.Version=v{{< download-version >}}' -o /tmp/pg_exporter .
 /tmp/pg_exporter --version
 sudo install -m 0755 /tmp/pg_exporter /usr/local/bin/pg_exporter
 sudo install -m 0644 pg_exporter.yml /etc/pg_exporter.yml
@@ -119,12 +119,14 @@ This installs the binary at `/usr/local/bin/pg_exporter`. Use the [foreground ex
 
 ## Compatibility {#compatibility}
 
-The default configuration covers PostgreSQL 10 and later, including version-specific branches for PostgreSQL 19. For PostgreSQL 9.1–9.6, download the [legacy YAML from the v1.7.0 source tag](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml) alongside the binary:
+The default configuration covers PostgreSQL 10 and later, including version-specific branches for PostgreSQL 19. For PostgreSQL 9.1–9.6, download the [legacy YAML from the matching published tag](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/legacy/pg_exporter.yml) alongside the binary:
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.7.0/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
+curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v{{< download-version >}}/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
+
+When testing the v1.7.1 candidate, use `legacy/pg_exporter.yml` from the candidate checkout to pick up the standby fixes. [PostgreSQL 9.x compatibility](/compatibility/#shared-scrapes)
 
 The legacy bundles in source tags v1.2.0 through v1.6.0 contain a table-size query that can fail on PostgreSQL 9.1 with `could not open relation with OID 0` for tables without TOAST storage. This drops that collector’s `pg_table_size_*` samples. The v1.6.1 source tag includes the fix, and `legacy/pg_exporter.yml` in v1.7.0 adds OID tie-breakers, catalog-privilege view rewrites, and the PgBouncer 1.26+ statistics branch. Binary archives and RPM/DEB packages ship only the default PostgreSQL 10+ config.
 

@@ -7,11 +7,11 @@ icon: fa-solid fa-table-list
 categories: [参考]
 ---
 
-PG Exporter v{{< param version >}} 在 [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config) 中提供 **58 个 YAML 文件**（57 个采集器文件和 1 个配置参考文件），`make conf` 按文件名顺序将它们合并为默认的 [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/pg_exporter.yml)。
+PG Exporter v{{< param version >}} 在 [`config/`](https://github.com/pgsty/pg_exporter/tree/v{{< download-version >}}/config) 中提供 **58 个 YAML 文件**（57 个采集器文件和 1 个配置参考文件），`make conf` 按文件名顺序将它们合并为默认的 [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/pg_exporter.yml)。
 
 文件名前缀只负责排序，并不是指标名。一个文件可以为同一指标命名空间定义多个版本或角色分支。PG Exporter 在首次抓取时根据目标实例信息选择符合条件的分支；对真实目标访问 [`GET /explain`](/zh/api/#get-explain)，即可查看最终执行计划。
 
-按指标名称跨版本分支去重，v1.7.0 定义了 **97 个分支、59 个采集器命名空间、462 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
+按指标名称跨版本分支去重，v1.7.1 定义了 **97 个分支、59 个采集器命名空间、462 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
 
 自 v1.7.0 起，PgBouncer 1.26+ 增加两个按 `datname` 区分数据库的指标（较 v1.6.1 的 96 个分支、460 个指标名新增 1 个分支与 2 个指标）：`pgbouncer_stat_total_client_login_count` 是成功登录次数的计数器，`pgbouncer_stat_avg_client_login_count` 是上个统计周期平均每秒登录次数的 Gauge。更新采集器 YAML 后重载即可采集；手工合并时，需要同时加入 `pgbouncer_stat_126` 分支，并为 `pgbouncer_stat_124` 设置 `max_version: 12600`。此外，`pg_table`、`pg_index` 与 `pg_seq` 改由 PostgreSQL 标准统计视图读取指标，撤销 `pg_index` 或 `pg_sequence` 的直接目录权限不会导致关系指标缺失。[PgBouncer 登录统计](/zh/design/target-state-contracts/#pgbouncer-login-stats) · [预检与多库调度](/zh/design/precheck-and-discovery-scheduling/#decisions)
 
@@ -28,7 +28,7 @@ curl -fsS http://127.0.0.1:9630/metrics |
   grep -E '^(# (HELP|TYPE) )?pg_db_xact_commit[ {]'
 ```
 
-v1.7.0 的 `pg_db` 采集器从 `pg_stat_database.xact_commit` 读取各数据库累计提交的事务数，用 `datname` 标明库名。仪表盘选择实例时用的 `ins` 标签由 Pigsty 在抓取时添加。[v1.7.0 采集器定义](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0610-pg_db.yml#L4-L27)
+`pg_db` 采集器从 `pg_stat_database.xact_commit` 读取各数据库累计提交的事务数，用 `datname` 标明库名。仪表盘选择实例时用的 `ins` 标签由 Pigsty 在抓取时添加。[已发布的采集器定义](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0610-pg_db.yml#L4-L27)
 
 ## 编号分区 {#numbering-map}
 
@@ -49,66 +49,68 @@ v1.7.0 的 `pg_db` 采集器从 `pg_stat_database.xact_commit` 读取各数据�
 
 ## 完整清单 {#complete-inventory}
 
+下表的文件链接指向已发布的 v{{< download-version >}} 配置。在 v1.7.1 源码中，PgBouncer 的 fatal 查询 `SHOW LISTS` 使用 1 秒 TTL。[缓存行为](/zh/config/#cache-control-ttl)
+
 | 文件 | 命名空间 | 范围与前置条件 |
 |:---|:---|:---|
-| [`0000-doc.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0000-doc.yml) | 配置参考 | YAML 模式与采集器编写指南，不包含可执行采集器 |
-| [`0110-pg.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0110-pg.yml) | `pg` | 实例基础信息，区分主库与从库分支 |
-| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0120-pg_meta.yml) | `pg_meta` | 集群元数据。PG13+ 的 `primary_conninfo` 标签包含上游连接设置，见[凭据处理](/zh/security/#protect-configuration-files)。 |
-| [`0130-pg_setting.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0130-pg_setting.yml) | `pg_setting` | 共享参数与容量上限 |
-| [`0210-pg_repl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0210-pg_repl.yml) | `pg_repl` | 复制发送端统计 |
-| [`0220-pg_sync_standby.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0220-pg_sync_standby.yml) | `pg_sync_standby` | 同步备库状态 |
-| [`0230-pg_downstream.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0230-pg_downstream.yml) | `pg_downstream` | 下游复制客户端数量 |
-| [`0240-pg_slot.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0240-pg_slot.yml) | `pg_slot` | 复制槽；PG16+ 支持备库，PG19 支持新的失效原因 |
-| [`0250-pg_recv.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0250-pg_recv.yml) | `pg_recv` | 备库 WAL 接收器；支持 PG19 `connecting` 状态 |
-| [`0260-pg_sub.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0260-pg_sub.yml) | `pg_sub` | 订阅统计；PG19 同步错误与冲突计数 |
-| [`0270-pg_origin.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0270-pg_origin.yml) | `pg_origin` | 复制源状态；默认禁用，可能需要额外权限 |
-| [`0300-pg_io.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0300-pg_io.yml) | `pg_io` | PG16+ 的 `pg_stat_io`，含 PG18+ 分支 |
-| [`0310-pg_size.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0310-pg_size.yml) | `pg_size` | 数据库、WAL 与日志大小 |
-| [`0320-pg_archiver.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0320-pg_archiver.yml) | `pg_archiver` | 归档进程统计 |
-| [`0330-pg_bgwriter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0330-pg_bgwriter.yml) | `pg_bgwriter` | 后台写进程统计，包含 PG17+ 分支 |
-| [`0331-pg_checkpointer.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0331-pg_checkpointer.yml) | `pg_checkpointer` | 检查点进程统计；PG18+ 完成量与 SLRU 计数 |
-| [`0340-pg_ssl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0340-pg_ssl.yml) | `pg_ssl` | SSL 客户端连接数量 |
-| [`0350-pg_checkpoint.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0350-pg_checkpoint.yml) | `pg_checkpoint` | 检查点控制信息 |
-| [`0355-pg_timeline.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0355-pg_timeline.yml) | `pg_timeline` | 主库或备库的当前时间线 ID |
-| [`0360-pg_recovery.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0360-pg_recovery.yml) | `pg_recovery`, `pg_recovery_prefetch` | 备库恢复与恢复预取统计 |
-| [`0370-pg_recovery_state.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0370-pg_recovery_state.yml) | `pg_recovery_state` | PG19 备库 `pg_stat_recovery` 恢复状态 |
-| [`0380-pg_slru.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0380-pg_slru.yml) | `pg_slru` | PG13+ SLRU 缓存统计 |
-| [`0390-pg_shmem.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0390-pg_shmem.yml) | `pg_shmem` | PG13+ 共享内存分配，默认禁用。需要 `monitor` 模式及辅助函数 `monitor.pg_shmem()` 的执行权限。 |
-| [`0400-pg_wal.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0400-pg_wal.yml) | `pg_wal` | PG14+ WAL 统计；PG19 增加全页写字节计数 |
-| [`0410-pg_activity.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0410-pg_activity.yml) | `pg_activity` | 按数据库与状态统计后端连接 |
-| [`0420-pg_wait.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0420-pg_wait.yml) | `pg_wait` | 按等待事件类型统计后端等待 |
-| [`0430-pg_backend.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0430-pg_backend.yml) | `pg_backend` | 按 `backend_type` 汇总后端进程 |
-| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0440-pg_xact.yml) | `pg_xact` | 事务快照边界与活跃事务数量 |
-| [`0450-pg_xact_age.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0450-pg_xact_age.yml) | `pg_xact_age` | PG10+ 各数据库未结束事务与事务内空闲的年龄快照直方图 |
-| [`0460-pg_lock.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0460-pg_lock.yml) | `pg_lock` | 按数据库与模式统计锁分布 |
-| [`0470-pg_lock_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0470-pg_lock_stat.yml) | `pg_lock_stat` | PG19 全局锁等待与快速路径溢出计数 |
-| [`0480-pg_query.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0480-pg_query.yml) | `pg_query` | 查询统计；要求 `extension:pg_stat_statements` |
-| [`0510-pg_vacuuming.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0510-pg_vacuuming.yml) | `pg_vacuuming` | 仅主库的 VACUUM 进度；PG18+ 包含 `delay_time` |
-| [`0520-pg_indexing.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0520-pg_indexing.yml) | `pg_indexing` | 仅主库的 `CREATE INDEX` 进度 |
-| [`0530-pg_clustering.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0530-pg_clustering.yml) | `pg_clustering` | 仅主库的 `CLUSTER` 与 `VACUUM FULL` 进度 |
-| [`0540-pg_backup.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0540-pg_backup.yml) | `pg_backup` | PG13+ 基础备份进度 |
-| [`0610-pg_db.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0610-pg_db.yml) | `pg_db` | 各数据库统计；PG18+ 并行工作进程计数 |
-| [`0620-pg_db_confl.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0620-pg_db_confl.yml) | `pg_db_confl` | 备库数据库冲突计数 |
-| [`0640-pg_pubrel.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0640-pg_pubrel.yml) | `pg_pubrel` | 按数据库和发布统计表条目，仅在发布包含表时输出 |
-| [`0650-pg_subrel.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0650-pg_subrel.yml) | `pg_subrel` | 按状态汇总订阅关系 |
-| [`0660-pg_vacuum_score.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0660-pg_vacuum_score.yml) | `pg_vacuum_score` | PG19 主库 `pg_stat_autovacuum_scores` 自动清理评分摘要 |
-| [`0700-pg_table.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0700-pg_table.yml) | `pg_table` | 表级统计。PG16+ 增加跨堆页更新计数，PG18+ 增加清理与分析的累计耗时。 |
-| [`0710-pg_index.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0710-pg_index.yml) | `pg_index` | 每索引统计 |
-| [`0720-pg_func.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0720-pg_func.yml) | `pg_func` | 函数执行统计 |
-| [`0730-pg_seq.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0730-pg_seq.yml) | `pg_seq` | 序列指标 |
-| [`0740-pg_relkind.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0740-pg_relkind.yml) | `pg_relkind` | 按关系类型统计对象数量 |
-| [`0750-pg_defpart.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0750-pg_defpart.yml) | `pg_defpart` | 每库按 `pg_class.reltuples` 的估算行数从高到低，最多返回 64 个默认分区 |
-| [`0810-pg_table_size.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0810-pg_table_size.yml) | `pg_table_size` | 每表大小；在超大模式中可能较慢 |
-| [`0820-pg_table_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0820-pg_table_bloat.yml) | `pg_table_bloat` | 默认禁用；要求辅助视图 `pg_table_bloat` |
-| [`0830-pg_index_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0830-pg_index_bloat.yml) | `pg_index_bloat` | 默认禁用；要求辅助视图 `pg_index_bloat` |
-| [`0910-pgbouncer_list.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0910-pgbouncer_list.yml) | `pgbouncer_list` | 从管理数据库获取 PgBouncer 列表指标 |
-| [`0920-pgbouncer_database.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0920-pgbouncer_database.yml) | `pgbouncer_database` | PgBouncer 数据库指标，含版本分支 |
-| [`0930-pgbouncer_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0930-pgbouncer_stat.yml) | `pgbouncer_stat` | PgBouncer 各数据库统计，含版本分支 |
-| [`0940-pgbouncer_pool.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0940-pgbouncer_pool.yml) | `pgbouncer_pool` | PgBouncer 连接池指标，含版本分支 |
-| [`1000-pg_wait_event.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/1000-pg_wait_event.yml) | `pg_wait_event`, `pg_wait_event_1s` | 等待事件采样；要求 `extension:pg_wait_sampling` |
-| [`1800-pg_tsdb_hypertable.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/1800-pg_tsdb_hypertable.yml) | `pg_tsdb_hypertable` | 默认禁用；要求 TimescaleDB 及其信息模式 |
-| [`1900-pg_citus.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/1900-pg_citus.yml) | `pg_citus_node` | Citus 工作节点/协调节点清单；要求 `extension:citus` |
-| [`2000-pg_heartbeat.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/2000-pg_heartbeat.yml) | `pg_heartbeat` | 默认禁用；要求 `postgres` 库中的 `monitor.heartbeat` 表 |
+| [`0000-doc.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0000-doc.yml) | 配置参考 | YAML 模式与采集器编写指南，不包含可执行采集器 |
+| [`0110-pg.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0110-pg.yml) | `pg` | 实例基础信息，区分主库与从库分支 |
+| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml) | `pg_meta` | 集群元数据。PG13+ 的 `primary_conninfo` 标签包含上游连接设置，见[凭据处理](/zh/security/#protect-configuration-files)。 |
+| [`0130-pg_setting.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0130-pg_setting.yml) | `pg_setting` | 共享参数与容量上限 |
+| [`0210-pg_repl.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0210-pg_repl.yml) | `pg_repl` | 复制发送端统计 |
+| [`0220-pg_sync_standby.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0220-pg_sync_standby.yml) | `pg_sync_standby` | 同步备库状态 |
+| [`0230-pg_downstream.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0230-pg_downstream.yml) | `pg_downstream` | 下游复制客户端数量 |
+| [`0240-pg_slot.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0240-pg_slot.yml) | `pg_slot` | 复制槽；PG16+ 支持备库，PG19 支持新的失效原因 |
+| [`0250-pg_recv.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0250-pg_recv.yml) | `pg_recv` | 备库 WAL 接收器；支持 PG19 `connecting` 状态 |
+| [`0260-pg_sub.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0260-pg_sub.yml) | `pg_sub` | 订阅统计；PG19 同步错误与冲突计数 |
+| [`0270-pg_origin.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0270-pg_origin.yml) | `pg_origin` | 复制源状态；默认禁用，可能需要额外权限 |
+| [`0300-pg_io.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0300-pg_io.yml) | `pg_io` | PG16+ 的 `pg_stat_io`，含 PG18+ 分支 |
+| [`0310-pg_size.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0310-pg_size.yml) | `pg_size` | 数据库、WAL 与日志大小 |
+| [`0320-pg_archiver.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0320-pg_archiver.yml) | `pg_archiver` | 归档进程统计 |
+| [`0330-pg_bgwriter.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0330-pg_bgwriter.yml) | `pg_bgwriter` | 后台写进程统计，包含 PG17+ 分支 |
+| [`0331-pg_checkpointer.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0331-pg_checkpointer.yml) | `pg_checkpointer` | 检查点进程统计；PG18+ 完成量与 SLRU 计数 |
+| [`0340-pg_ssl.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0340-pg_ssl.yml) | `pg_ssl` | SSL 客户端连接数量 |
+| [`0350-pg_checkpoint.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0350-pg_checkpoint.yml) | `pg_checkpoint` | 检查点控制信息 |
+| [`0355-pg_timeline.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0355-pg_timeline.yml) | `pg_timeline` | 主库或备库的当前时间线 ID |
+| [`0360-pg_recovery.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0360-pg_recovery.yml) | `pg_recovery`, `pg_recovery_prefetch` | 备库恢复与恢复预取统计 |
+| [`0370-pg_recovery_state.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0370-pg_recovery_state.yml) | `pg_recovery_state` | PG19 备库 `pg_stat_recovery` 恢复状态 |
+| [`0380-pg_slru.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0380-pg_slru.yml) | `pg_slru` | PG13+ SLRU 缓存统计 |
+| [`0390-pg_shmem.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0390-pg_shmem.yml) | `pg_shmem` | PG13+ 共享内存分配，默认禁用。需要 `monitor` 模式及辅助函数 `monitor.pg_shmem()` 的执行权限。 |
+| [`0400-pg_wal.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0400-pg_wal.yml) | `pg_wal` | PG14+ WAL 统计；PG19 增加全页写字节计数 |
+| [`0410-pg_activity.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0410-pg_activity.yml) | `pg_activity` | 按数据库与状态统计后端连接 |
+| [`0420-pg_wait.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0420-pg_wait.yml) | `pg_wait` | 按等待事件类型统计后端等待 |
+| [`0430-pg_backend.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0430-pg_backend.yml) | `pg_backend` | 按 `backend_type` 汇总后端进程 |
+| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0440-pg_xact.yml) | `pg_xact` | 事务快照边界与活跃事务数量 |
+| [`0450-pg_xact_age.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0450-pg_xact_age.yml) | `pg_xact_age` | PG10+ 各数据库未结束事务与事务内空闲的年龄快照直方图 |
+| [`0460-pg_lock.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0460-pg_lock.yml) | `pg_lock` | 按数据库与模式统计锁分布 |
+| [`0470-pg_lock_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0470-pg_lock_stat.yml) | `pg_lock_stat` | PG19 全局锁等待与快速路径溢出计数 |
+| [`0480-pg_query.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0480-pg_query.yml) | `pg_query` | 查询统计；要求 `extension:pg_stat_statements` |
+| [`0510-pg_vacuuming.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0510-pg_vacuuming.yml) | `pg_vacuuming` | 仅主库的 VACUUM 进度；PG18+ 包含 `delay_time` |
+| [`0520-pg_indexing.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0520-pg_indexing.yml) | `pg_indexing` | 仅主库的 `CREATE INDEX` 进度 |
+| [`0530-pg_clustering.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0530-pg_clustering.yml) | `pg_clustering` | 仅主库的 `CLUSTER` 与 `VACUUM FULL` 进度 |
+| [`0540-pg_backup.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0540-pg_backup.yml) | `pg_backup` | PG13+ 基础备份进度 |
+| [`0610-pg_db.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0610-pg_db.yml) | `pg_db` | 各数据库统计；PG18+ 并行工作进程计数 |
+| [`0620-pg_db_confl.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0620-pg_db_confl.yml) | `pg_db_confl` | 备库数据库冲突计数 |
+| [`0640-pg_pubrel.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0640-pg_pubrel.yml) | `pg_pubrel` | 按数据库和发布统计表条目，仅在发布包含表时输出 |
+| [`0650-pg_subrel.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0650-pg_subrel.yml) | `pg_subrel` | 按状态汇总订阅关系 |
+| [`0660-pg_vacuum_score.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0660-pg_vacuum_score.yml) | `pg_vacuum_score` | PG19 主库 `pg_stat_autovacuum_scores` 自动清理评分摘要 |
+| [`0700-pg_table.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0700-pg_table.yml) | `pg_table` | 表级统计。PG16+ 增加跨堆页更新计数，PG18+ 增加清理与分析的累计耗时。 |
+| [`0710-pg_index.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0710-pg_index.yml) | `pg_index` | 每索引统计 |
+| [`0720-pg_func.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0720-pg_func.yml) | `pg_func` | 函数执行统计 |
+| [`0730-pg_seq.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0730-pg_seq.yml) | `pg_seq` | 序列指标 |
+| [`0740-pg_relkind.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0740-pg_relkind.yml) | `pg_relkind` | 按关系类型统计对象数量 |
+| [`0750-pg_defpart.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0750-pg_defpart.yml) | `pg_defpart` | 每库按 `pg_class.reltuples` 的估算行数从高到低，最多返回 64 个默认分区 |
+| [`0810-pg_table_size.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0810-pg_table_size.yml) | `pg_table_size` | 每表大小；在超大模式中可能较慢 |
+| [`0820-pg_table_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0820-pg_table_bloat.yml) | `pg_table_bloat` | 默认禁用；要求辅助视图 `pg_table_bloat` |
+| [`0830-pg_index_bloat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0830-pg_index_bloat.yml) | `pg_index_bloat` | 默认禁用；要求辅助视图 `pg_index_bloat` |
+| [`0910-pgbouncer_list.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0910-pgbouncer_list.yml) | `pgbouncer_list` | 从管理数据库获取 PgBouncer 列表指标 |
+| [`0920-pgbouncer_database.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0920-pgbouncer_database.yml) | `pgbouncer_database` | PgBouncer 数据库指标，含版本分支 |
+| [`0930-pgbouncer_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0930-pgbouncer_stat.yml) | `pgbouncer_stat` | PgBouncer 各数据库统计，含版本分支 |
+| [`0940-pgbouncer_pool.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0940-pgbouncer_pool.yml) | `pgbouncer_pool` | PgBouncer 连接池指标，含版本分支 |
+| [`1000-pg_wait_event.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/1000-pg_wait_event.yml) | `pg_wait_event`, `pg_wait_event_1s` | 等待事件采样；要求 `extension:pg_wait_sampling` |
+| [`1800-pg_tsdb_hypertable.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/1800-pg_tsdb_hypertable.yml) | `pg_tsdb_hypertable` | 默认禁用；要求 TimescaleDB 及其信息模式 |
+| [`1900-pg_citus.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/1900-pg_citus.yml) | `pg_citus_node` | Citus 工作节点/协调节点清单；要求 `extension:citus` |
+| [`2000-pg_heartbeat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/2000-pg_heartbeat.yml) | `pg_heartbeat` | 默认禁用；要求 `postgres` 库中的 `monitor.heartbeat` 表 |
 {.full-width .wide .expand}
 
 > [!NOTE]

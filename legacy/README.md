@@ -7,6 +7,8 @@ This directory contains the **legacy pg_exporter config bundle** for **PostgreSQ
 
 The legacy bundle is maintained separately on `main`; it is not included in binary archives or RPM/DEB packages. Use the current bundle rather than the copy in an older release tag. In particular, PostgreSQL 9.1 needs the table-size query's zero-TOAST guard: a table without a TOAST relation must report a zero TOAST size instead of querying relation OID 0.
 
+For v1.7.1, use the legacy YAML from the same source checkout. On PostgreSQL 9.1 standbys, `pg_db_age` and `pg_table_age` report `NaN` while the remaining database and table statistics stay available. On 9.1–9.3 standbys, a non-superuser sees `NaN` for `pg_is_wal_replay_paused` and still gets replication lag. On 9.6 standbys, `pg_recovery` reads `pg_control_recovery()` using the 9.6 column names.
+
 Download the maintained bundle independently of the exporter binary:
 
 ```bash

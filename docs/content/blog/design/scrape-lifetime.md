@@ -9,8 +9,8 @@ tags: [Design, Reliability]
 summary: "SQL cancellation in v1.6.0, shared HTTP scrapes and long-TTL failure retries in the v1.7.1 candidate."
 ---
 
-> **Status:** Shipped in v1.6.0.<br>
-> **Decision / last verification:** 2026-11-09.<br>
+> **Status:** The original cancellation contract shipped in v1.6.0. Shared HTTP scrapes and failure retries are implemented in the v1.7.1 candidate on local `main`. Last verified on 2026-12-09.<br>
+> **Original decision and verification:** 2026-11-09.<br>
 > **Scope:** v1.6.0 at source `6bee809` on main, addressing [#116](https://github.com/pgsty/pg_exporter/issues/116). Not shipped in v1.5.0.<br>
 > **Delivery:** Tag v1.6.0 points to `6bee809`; the GitHub Release, versioned archives, RPM/DEB packages, and checksums are published. Source CI, artifact acceptance, and amd64/arm64 container TLS checks passed. Software publication does not establish production deployment or production-load verification. For the v1.7.0 update adding bounded peripheral database concurrency and unreachable short-circuiting, see [precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/).
 

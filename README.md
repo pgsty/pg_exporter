@@ -6,7 +6,7 @@
 
 [![Website: exp.pgsty.com](https://img.shields.io/badge/website-exp.pgsty.com-slategray?style=flat&logo=cilium&logoColor=white)](https://exp.pgsty.com)
 [![DockerHub: pgsty/pg_exporter](https://img.shields.io/badge/docker-pgsty/pg_exporter-slategray?style=flat&logo=docker&logoColor=white)](https://hub.docker.com/r/pgsty/pg_exporter)
-[![Version: 1.7.0](https://img.shields.io/badge/version-1.7.0-slategray?style=flat&logo=cilium&logoColor=white)](https://github.com/pgsty/pg_exporter/releases/tag/v1.7.0)
+[![Version: 1.7.1 candidate](https://img.shields.io/badge/version-1.7.1%20candidate-slategray?style=flat&logo=cilium&logoColor=white)](docs/content/release/v1.7.1.md)
 [![License: Apache-2.0](https://img.shields.io/github/license/pgsty/pg_exporter?logo=opensourceinitiative&logoColor=green&color=slategray)](https://github.com/pgsty/pg_exporter/blob/main/LICENSE)
 [![GitHub Stars](https://img.shields.io/github/stars/pgsty/pg_exporter?style=flat&logo=github&logoColor=black&color=slategray)](https://star-history.com/#pgsty/pg_exporter&Date)
 [![Go Report Card](https://goreportcard.com/badge/github.com/pgsty/pg_exporter)](https://goreportcard.com/report/github.com/pgsty/pg_exporter)
@@ -52,7 +52,9 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 ### v1.7.1 candidate
 
-Overlapping metrics requests share one collection pass. A failed collector with a result TTL above ten seconds can retry on the next pass. Further failures back off to its configured TTL. Both collector bundles set the fatal PgBouncer `SHOW LISTS` TTL to one second. See the [cache and scrape contracts](docs/content/blog/design/scrape-lifetime.md).
+Up to 32 simultaneous `/metrics` requests can share a collection pass. Collectors with a result TTL above ten seconds retry a failed query on the next eligible pass and back off after repeated failures. If a PostgreSQL database is replaced under the same name, the first successful precheck discards the old database’s cached results.
+
+Both collector bundles set the fatal PgBouncer `SHOW LISTS` TTL to one second. PostgreSQL 9.x standby fixes are in the separate legacy YAML. [v1.7.1 changes and upgrade notes](docs/content/release/v1.7.1.md) · [Published downloads](https://github.com/pgsty/pg_exporter/releases/latest)
 
 ### v1.7.0
 

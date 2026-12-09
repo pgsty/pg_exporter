@@ -9,7 +9,7 @@ categories: [指南]
 
 PG Exporter 将 SQL 和指标定义放在 YAML 中，由 Go 运行时加载定义、采集结果并提供 HTTP 服务。修改功能时，先确定行为由哪一层负责。
 
-用户手册以稳定版 **v{{< param version >}}** 为准。独立的 `snort` 开发分支包含实验性的 Composite、Patroni、pgBackRest 和 PostgreSQL 日志功能，`main` 与稳定发布版不包含这些功能，其约定与状态见[设计归档](/zh/design/)。
+用户手册以 **v{{< param version >}}** 源码为准。独立的 `snort` 开发分支包含实验性的 Composite、Patroni、pgBackRest 和 PostgreSQL 日志功能。[设计归档](/zh/design/)
 
 ## 仓库结构 {#repository-layout}
 
@@ -28,10 +28,10 @@ PG Exporter 将 SQL 和指标定义放在 YAML 中，由 Go 运行时加载定�
 
 ## 工具链 {#toolchain}
 
-v1.7.0 标签声明 Go **1.27.4**。按所构建版本的要求选择工具链。构建稳定标签：
+v1.7.1 源码声明 Go **1.27.4**。构建时以检出版本的 `go.mod` 为准。以下命令构建已发布的标签。
 
 ```bash
-git clone --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git
+git clone --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git
 cd pg_exporter
 go mod download
 make build
@@ -139,7 +139,9 @@ GoReleaser 会生成：
 - amd64/arm64 Docker 镜像与多架构 Manifest；
 - 对应标签的 GitHub Release。
 
-打标签前，对齐 `exporter.Version`、Makefile 版本、`Dockerfile`（`ARG VERSION=`）、独立打包配置 `package/nfpm-*.yaml`（由 `TestArchVersionSingleSourceOfTruth` 统一校验）以及发布文档。发布工作流完成后，核验压缩包和软件包校验和、容器清单、二进制构建提交。随后更新本站 `params.version`、下载校验和、落地页版本数据、手册及相关设计记录。
+打标签前，对齐 `exporter.Version`、Makefile、`Dockerfile` 和独立打包配置 `package/nfpm-*.yaml` 的版本号，运行 `TestArchVersionSingleSourceOfTruth` 校验。同步更新手册、发布说明草稿、首页，以及 `docs/hugo.yaml` 中对应源码的 `params.version`。
+
+发布后，核验二进制构建提交、容器清单及发布文件的校验和，同时更新 `docs/data/download/pg-exporter.yaml` 中的版本和校验和。下载页和安装示例都从这份清单读取已发布版本。按实际标签和发布日期公开发布说明，再更新发布计数及相关设计记录中的交付状态。
 
 本地快照构建用于检查打包，不会发布版本。带标签产物通过发布工作流交付；部署后另行验证实际安装的版本。
 

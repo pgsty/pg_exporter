@@ -7,9 +7,9 @@ icon: fa-solid fa-code
 categories: [参考]
 ---
 
-YAML **采集器** 定义 SQL 查询、输出指标和执行条件。本页适用于稳定版 **v{{< param version >}}**。进程参数和环境变量见[命令参考](/zh/cmd/)。
+YAML **采集器** 定义 SQL 查询、输出指标和执行条件。本页适用于 **v{{< param version >}}**。进程参数和环境变量见[命令参考](/zh/cmd/)。
 
-配置可以是单个 YAML 文件或一个目录。默认 `pg_exporter.yml` 由 [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config) 目录下的 57 个采集器文件和 1 个配置参考文件合并而成。
+配置可以是单个 YAML 文件或一个目录。默认 `pg_exporter.yml` 由 [`config/`](https://github.com/pgsty/pg_exporter/tree/v{{< download-version >}}/config) 目录下的 57 个采集器文件和 1 个配置参考文件合并而成。
 
 ## 配置加载 {#configuration-loading}
 
@@ -215,7 +215,7 @@ pg_xact_age:
   不要对这些快照序列使用 `rate()` 或 `increase()`
 - SQL `NULL` 默认不计入观测，配置 `default` 后按默认值计入。没有观测的标签组不输出直方图序列。无法转换的值、NaN 或无穷值会使整个采集器结果失败
 - `scale` 在分桶前应用于观测值；与标量列一致，时间戳与布尔值不受 `scale` 影响
-- 默认配置包中的 [`pg_xact_age`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0450-pg_xact_age.yml) 采集器即为参考实现
+- 默认配置包中的 [`pg_xact_age`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0450-pg_xact_age.yml) 采集器即为参考实现
 
 上例的 95 分位数可以这样计算：
 
@@ -239,13 +239,13 @@ pg_table_bloat:
 
 `ttl` 默认为 0，每次抓取都会刷新。需要减少 SQL 执行次数时，将 TTL 设为大于抓取间隔的值；具体取值取决于能接受多旧的指标。`--disable-cache` 会强制刷新主查询结果。
 
-v1.7.0 及以前要求结果年龄严格超过 TTL 才刷新。v1.7.1 候选版在恰好达到 TTL 时就刷新。即使配置每 10 秒抓取，两次数据库采集开始时间也可能只相隔 9.999 秒，此时 `ttl: 10` 仍会复用上一轮结果。设为 8 或 9 秒可以容纳小幅抖动。若要求每个满足执行条件的轮次都刷新主查询，使用 `ttl: 0`。多个读者共享一轮采集时，也共享这次刷新。
+v1.7.0 及以前要求结果年龄严格超过 TTL 才刷新。v1.7.1 在恰好达到 TTL 时就刷新。即使配置每 10 秒抓取，两次数据库采集开始时间也可能只相隔 9.999 秒，此时 `ttl: 10` 仍会复用上一轮结果。设为 8 或 9 秒可以容纳小幅抖动。若要求每个满足执行条件的轮次都刷新主查询，使用 `ttl: 0`。多个读者共享一轮采集时，也共享这次刷新。
 
-刷新失败就清除旧样本。v1.7.0 及以前会将该错误缓存完整的结果 TTL。v1.7.1 候选版中，`ttl > 10` 的采集器首次失败后，下一轮执行到该采集器即可重试。如果再次失败，从执行结束起等待 5 秒，之后每次重试失败都将等待时间翻倍，直到配置的 TTL 封顶。命中缓存不会推迟截止时间。长时间故障解除后，最晚仍可能要等一个完整 TTL，再等一次抓取才能恢复指标。
+刷新失败就清除旧样本。v1.7.0 及以前会将该错误缓存完整的结果 TTL。v1.7.1 中，`ttl > 10` 的采集器首次失败后，下一轮执行到该采集器即可重试。如果再次失败，从执行结束起等待 5 秒，之后每次重试失败都将等待时间翻倍，直到配置的 TTL 封顶。命中缓存不会推迟截止时间。长时间故障解除后，最晚仍可能要等一个完整 TTL，再等一次抓取才能恢复指标。
 
 刷新成功或谓词正常跳过时，重新按完整结果 TTL 缓存。每条谓词仍可设置独立的 TTL。结果 TTL 不超过 10 秒的采集器按原有间隔重试。[失败重试策略](/zh/design/scrape-lifetime/#failure-retry)
 
-v1.7.0 的随包配置为 PgBouncer 的 `SHOW LISTS` 采集器设置了 10 秒 TTL，v1.7.1 候选版改为 1 秒。该采集器设有 `fatal: true`，命中缓存错误的轮次会报告 `pgbouncer_up 0` 并跳过后续 PgBouncer 采集器。TTL 到期后的首次抓取会重试。抓取密集时，正常结果也可能每秒刷新一次。
+v1.7.0 的随包配置为 PgBouncer 的 `SHOW LISTS` 采集器设置了 10 秒 TTL，v1.7.1 改为 1 秒。该采集器设有 `fatal: true`，命中缓存错误的轮次会报告 `pgbouncer_up 0` 并跳过后续 PgBouncer 采集器。TTL 到期后的首次抓取会重试。抓取密集时，正常结果也可能每秒刷新一次。
 
 ### 超时控制 {#timeout-control}
 
@@ -265,7 +265,7 @@ timeout: -1    # 关闭该采集器的查询超时
 
 v1.6.0 至 v1.7.0 每个 exporter 最多同时接纳两个指标请求，每个请求各运行一轮采集。请求预算默认为 30 秒，可以通过 `X-Prometheus-Scrape-Timeout-Seconds` 为单个请求设置更短的有限正数时限。
 
-**v1.7.1 候选版（待发布）**最多接纳 32 个请求，等待、编码和写回都占名额。采集期间到达的请求共享本轮结果，各自使用自己的期限、指标名过滤、响应格式和压缩方式。采集完成后到达的请求会开始新一轮，即使先前的客户端仍在读取响应。最后一个读者离开或整轮达到 30 秒预算时，中断采集。HTTP 按请求计数，exporter 按实际采集轮次计数。
+**v1.7.1** 最多接纳 32 个请求，等待、编码和写回都占名额。采集期间到达的请求共享本轮结果，各自使用自己的期限、指标名过滤、响应格式和压缩方式。采集完成后到达的请求会开始新一轮，即使先前的客户端仍在读取响应。最后一个读者离开或整轮达到 30 秒预算时，中断采集。HTTP 按请求计数，exporter 按实际采集轮次计数。
 
 自 v1.7.0 起，每个库内仍串行执行采集器。主连接库采集结束后，最多 4 个已发现的数据库可各用自己的单连接池并发采集。若主库元数据查询超时，已发现的子库仍可使用本轮请求的剩余预算。
 
@@ -306,9 +306,9 @@ max_version: 140000  # 低于 PostgreSQL 14.0
 2. **采集**：缓存有效时返回缓存结果；到期后执行谓词和主查询，共用一个超时。完整结果转换成功后才输出指标。
 3. **处理失败**：普通采集器报错时不输出该组结果，并增加其查询错误计数。致命采集器报错后，停止该数据库的后续采集，并将该数据库本轮抓取记为失败。主连接目标失败时还会将 `pg_up` 设为 0，其他自动发现数据库仍可继续采集。
 
-在 v1.7.0 及以前，schema 或扩展集合的任何成员变化都会使该库的采集计划失效。在 v1.7.1 候选版中，这类变更仅在有已配置的查询分支入选或失去资格时触发重建。无关 schema 或扩展的变化会保留长 TTL 缓存和查询统计。版本、数据库名、用户名、主从角色变化及配置重载成功仍会使计划失效。[采集器选择](/zh/design/target-state-contracts/#metadata-eligibility)
+在 v1.7.0 及以前，schema 或扩展集合的任何成员变化都会使该库的采集计划失效。在 v1.7.1 中，这类变更仅在有已配置的查询分支入选或失去资格时触发重建。无关 schema 或扩展的变化会保留长 TTL 缓存和查询统计。版本、数据库名、用户名、主从角色变化及配置重载成功仍会使计划失效。[采集器选择](/zh/design/target-state-contracts/#metadata-eligibility)
 
-v1.7.1 候选版也会通过 PostgreSQL 数据库 OID 识别同名替换。直连或自动发现的数据库被替换后，首次成功预检就会在采集前重建该库的采集器，同时清除旧查询结果、谓词缓存、失败退避与查询统计。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
+v1.7.1 也会通过 PostgreSQL 数据库 OID 识别同名替换。直连或自动发现的数据库被替换后，首次成功预检就会在采集前重建该库的采集器，同时清除旧查询结果、谓词缓存、失败退避与查询统计。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
 
 ## 标签系统 {#tag-system}
 
@@ -471,7 +471,7 @@ pg_wal_stats:
     - sync_time: {usage: COUNTER, scale: 0.001}
 ```
 
-如果要覆盖内置分支，请复制其完整定义，保留 `name: pg_wal` 和 SQL 列别名，让仪表盘继续收到 `pg_wal_bytes` 等标准指标。PostgreSQL 18 将 WAL 耗时统计移入 `pg_stat_io`。详见 [v1.7.0 的 WAL 分支](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0400-pg_wal.yml)与[指标迁移对照表](/zh/compatibility/#older-postgresql-metrics)。
+如果要覆盖内置分支，请复制其完整定义，保留 `name: pg_wal` 和 SQL 列别名，让仪表盘继续收到 `pg_wal_bytes` 等标准指标。PostgreSQL 18 将 WAL 耗时统计移入 `pg_stat_io`。详见 [v1.7.0 的 WAL 分支](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0400-pg_wal.yml)与[指标迁移对照表](/zh/compatibility/#older-postgresql-metrics)。
 
 ### 扩展依赖采集器 {#extension-dependent-collector}
 

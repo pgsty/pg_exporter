@@ -7,7 +7,7 @@ icon: fa-solid fa-plug
 categories: [Reference]
 ---
 
-`pg_exporter` serves metrics, health checks, and management endpoints on `:9630` by default. This reference describes stable **v{{< param version >}}**. Set the address with `--web.listen-address`; see [Command Reference](/cmd/).
+`pg_exporter` serves metrics, health checks, and management endpoints on `:9630` by default. This reference describes **v{{< param version >}}**. Set the address with `--web.listen-address`; see [Command Reference](/cmd/).
 
 | Endpoint | Method | Result |
 |:---|:---|:---|
@@ -56,7 +56,7 @@ A database failure can still produce HTTP 200 with `pg_up 0`. Check the metrics 
 
 Versions v1.6.0 through v1.7.0 admit two concurrent metrics requests per exporter. Each request runs its own collection pass. The default request budget is 30 seconds. A shorter positive, finite `X-Prometheus-Scrape-Timeout-Seconds` header sets the budget for that request.
 
-In the **v1.7.1 candidate (unreleased)**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
+In **v1.7.1**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
 
 Since v1.7.0, the exporter scrapes the main database first, then up to four discovered databases concurrently. If the main metadata query times out or lacks a catalog privilege, the response can contain both `pg_up 0` and fresh samples from previously discovered databases. If the precheck fails to dial the shared endpoint or PostgreSQL cannot accept connections (`57P03`), the exporter skips those databases for the pass.
 

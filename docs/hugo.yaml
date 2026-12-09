@@ -279,7 +279,7 @@ params:
   images:
     - img/pg-exporter-social-card.png
   logo: img/pg-exporter.png
-  version: 1.7.0
+  version: 1.7.1
   metric_definitions: 462
   collector_files: 58
   tagged_versions: 39

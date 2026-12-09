@@ -20,7 +20,7 @@ cd ~/pigsty
 
 ## 发布版本 {#release}
 
-需要固定版本时，从 [v{{< param version >}} 发布页](https://github.com/pgsty/pg_exporter/releases/tag/v{{< param version >}})选择 RPM、DEB 或压缩包。[下载页](/zh/download/)列出了各文件及其 SHA-256 摘要。Debian POWER 的包架构为 `ppc64el`，对应的文件名以 `_ppc64le.deb` 结尾。
+需要固定版本时，从 [v{{< download-version >}} 发布页](https://github.com/pgsty/pg_exporter/releases/tag/v{{< download-version >}})选择 RPM、DEB 或压缩包。[下载页](/zh/download/)列出了各文件及其 SHA-256 摘要。Debian POWER 的包架构为 `ppc64el`，对应的文件名以 `_ppc64le.deb` 结尾。
 
 从同一发布页下载 `checksums.txt`。Linux 可在下载目录运行 `sha256sum -c checksums.txt --ignore-missing`，已下载的每个文件都应显示 `OK`。macOS 可运行 `shasum -a 256 <file>`，与对应摘要比对。
 
@@ -94,8 +94,8 @@ sudo apt install -y pg-exporter
 [官方镜像](https://hub.docker.com/r/pgsty/pg_exporter)支持 Linux amd64 与 arm64。拉取并确认需要部署的版本：
 
 ```bash
-docker pull pgsty/pg_exporter:{{< param version >}}
-docker run --rm pgsty/pg_exporter:{{< param version >}} --version
+docker pull pgsty/pg_exporter:{{< download-version >}}
+docker run --rm pgsty/pg_exporter:{{< download-version >}} --version
 ```
 
 镜像内置 `/etc/pg_exporter.yml`，自定义采集器可挂载到该路径。自动发现默认启用，设置 `PG_EXPORTER_AUTO_DISCOVERY=false` 即可关闭。
@@ -104,12 +104,12 @@ docker run --rm pgsty/pg_exporter:{{< param version >}} --version
 
 ## 从源码构建 {#build-from-source}
 
-检出发布标签，使用其 `go.mod` 声明的 Go 版本（v1.7.0 要求 Go 1.27.4 或更高版本）：
+检出已发布的标签，使用其 `go.mod` 指定的 Go 工具链。
 
 ```bash
-git clone --depth 1 --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git pg_exporter-src
+git clone --depth 1 --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git pg_exporter-src
 cd pg_exporter-src
-go build -ldflags='-X pg_exporter/exporter.Version=v{{< param version >}}' -o /tmp/pg_exporter .
+go build -ldflags='-X pg_exporter/exporter.Version=v{{< download-version >}}' -o /tmp/pg_exporter .
 /tmp/pg_exporter --version
 sudo install -m 0755 /tmp/pg_exporter /usr/local/bin/pg_exporter
 sudo install -m 0644 pg_exporter.yml /etc/pg_exporter.yml
@@ -119,12 +119,14 @@ sudo install -m 0644 pg_exporter.yml /etc/pg_exporter.yml
 
 ## 兼容性 {#compatibility}
 
-PostgreSQL 10 及更高版本使用默认配置，其中包含 PostgreSQL 19 专用分支。使用 PostgreSQL 9.1–9.6 时，请另行下载 [v1.7.0 源码标签中的 legacy YAML](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml)，与二进制配套使用：
+PostgreSQL 10 及更高版本使用默认配置，其中包含 PostgreSQL 19 专用分支。使用 PostgreSQL 9.1–9.6 时，请另行下载 [对应发布标签中的 legacy YAML](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/legacy/pg_exporter.yml)，与二进制配套使用：
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.7.0/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
+curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v{{< download-version >}}/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
+
+测试 v1.7.1 候选版时，请使用同一份源码中的 `legacy/pg_exporter.yml` 以获得备库修复。[PostgreSQL 9.x 兼容性](/zh/compatibility/#shared-scrapes)
 
 v1.2.0 至 v1.6.0 源码标签中的 legacy 表大小查询在 PostgreSQL 9.1 上遇到没有 TOAST 存储的表时，可能报 `could not open relation with OID 0`，导致该采集器的 `pg_table_size_*` 样本整组缺失。v1.6.1 已修复该问题，v1.7.0 的 `legacy/pg_exporter.yml` 进一步包含 OID 消歧、系统统计视图权限重写与 PgBouncer 1.26+ 登录统计分支。二进制压缩包和 RPM／DEB 只附带面向 PostgreSQL 10+ 的默认配置。
 

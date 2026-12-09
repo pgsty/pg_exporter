@@ -7,9 +7,9 @@ icon: fa-solid fa-code
 categories: [Reference]
 ---
 
-A YAML **collector** defines a SQL query, its metrics, and when to run it. This page describes the configuration used by stable **v{{< param version >}}**. For process flags and environment variables, see [Command Reference](/cmd/).
+A YAML **collector** defines a SQL query, its metrics, and when to run it. This page describes the configuration for **v{{< param version >}}**. For process flags and environment variables, see [Command Reference](/cmd/).
 
-Load one YAML file or a directory of YAML files. The default `pg_exporter.yml` combines 57 collector files and one schema reference from [`config/`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config).
+Load one YAML file or a directory of YAML files. The default `pg_exporter.yml` combines 57 collector files and one schema reference from [`config/`](https://github.com/pgsty/pg_exporter/tree/v{{< download-version >}}/config).
 
 ## Configuration Loading {#configuration-loading}
 
@@ -220,7 +220,7 @@ Usage notes:
   reject the collector result
 - `scale` is applied to the observation before bucket assignment; as with scalar
   columns, timestamp and boolean values are exempt from `scale`
-- The [`pg_xact_age`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0450-pg_xact_age.yml)
+- The [`pg_xact_age`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0450-pg_xact_age.yml)
   collector in the default bundle serves as the reference implementation
 
 For the example above, the 95th percentile is:
@@ -247,13 +247,13 @@ pg_table_bloat:
 scrape interval to reduce SQL load. Choose it from the maximum acceptable age of
 the metric. `--disable-cache` forces main-query refreshes.
 
-In the v1.7.1 candidate, a result expires when its age reaches the TTL. Through v1.7.0 it expired only once its age exceeded the TTL. A 10 s scrape interval can produce consecutive database pass start times only 9.999 s apart, so a 10 s TTL can still serve the previous result. An 8 or 9 s TTL allows for modest jitter. Set `ttl: 0` to refresh the main query on every eligible pass. Concurrent readers sharing a pass share that refresh.
+In v1.7.1, a result expires when its age reaches the TTL. Through v1.7.0 it expired only once its age exceeded the TTL. A 10 s scrape interval can produce consecutive database pass start times only 9.999 s apart, so a 10 s TTL can still serve the previous result. An 8 or 9 s TTL allows for modest jitter. Set `ttl: 0` to refresh the main query on every eligible pass. Concurrent readers sharing a pass share that refresh.
 
-A failed refresh clears the previous samples. Through v1.7.0, that error is cached for the full result TTL. In the v1.7.1 candidate, a collector with `ttl > 10` can retry on the next eligible database pass. If that attempt also fails, the collector waits 5 seconds from completion. Each further failed attempt doubles the wait up to the configured TTL. Cache hits leave the deadline in place. After a long outage, recovery can still take one full TTL plus the wait for a scrape.
+A failed refresh clears the previous samples. Through v1.7.0, that error is cached for the full result TTL. In v1.7.1, a collector with `ttl > 10` can retry on the next eligible database pass. If that attempt also fails, the collector waits 5 seconds from completion. Each further failed attempt doubles the wait up to the configured TTL. Cache hits leave the deadline in place. After a long outage, recovery can still take one full TTL plus the wait for a scrape.
 
 Success or an ordinary predicate skip starts a new, full result TTL. Each predicate can also have its own TTL. A result TTL of 10 seconds or less keeps its configured retry interval. [Failure retry policy](/design/scrape-lifetime/#failure-retry)
 
-The v1.7.0 bundles give the fatal PgBouncer `SHOW LISTS` collector a 10 s TTL. The v1.7.1 candidate bundles use 1 s. A cached error sets `pgbouncer_up` to 0 and skips the remaining PgBouncer collectors. The first scrape after the TTL expires retries the query. With frequent scrapes, successful results also refresh as often as once per second.
+The v1.7.0 bundles give the fatal PgBouncer `SHOW LISTS` collector a 10 s TTL. The v1.7.1 bundles use 1 s. A cached error sets `pgbouncer_up` to 0 and skips the remaining PgBouncer collectors. The first scrape after the TTL expires retries the query. With frequent scrapes, successful results also refresh as often as once per second.
 
 ### Timeout Control {#timeout-control}
 
@@ -275,7 +275,7 @@ Cache TTLs and timeouts reject NaN, infinity, and positive values that overflow 
 
 Versions v1.6.0 through v1.7.0 admit two concurrent metrics requests per exporter. Each request runs its own collection pass. The default request budget is 30 seconds. A shorter positive, finite `X-Prometheus-Scrape-Timeout-Seconds` header sets the budget for that request.
 
-In the **v1.7.1 candidate (unreleased)**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
+In **v1.7.1**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
 
 Since v1.7.0, each database still runs its collectors serially. After the main database finishes, up to four discovered databases use their own single-connection pools concurrently. A metadata timeout in the main database leaves time in the request budget available to previously discovered databases.
 
@@ -317,9 +317,9 @@ Version numbers follow PostgreSQL `server_version_num` rules:
 2. **Collect:** return a cached result while its TTL is valid. Otherwise, evaluate predicates and run the main SQL within the shared timeout. Convert the complete result to metrics before publishing it.
 3. **Handle failure:** a normal collector error omits its result and increments its query error count. A fatal collector error stops further collection on that database and marks that database scrape as failed. A failure on the main target also sets `pg_up` to 0. Other discovered databases can still be collected.
 
-Through v1.7.0, any change in schema or extension membership invalidates the database’s collector plan. In the v1.7.1 candidate, these changes trigger a rebuild only when a configured query branch gains or loses eligibility. Unrelated schema or extension changes preserve long-lived caches and query statistics. A version, database name, username or recovery-state change, or a successful configuration reload, still invalidates the plan. [Collector selection](/design/target-state-contracts/#metadata-eligibility)
+Through v1.7.0, any change in schema or extension membership invalidates the database’s collector plan. In v1.7.1, these changes trigger a rebuild only when a configured query branch gains or loses eligibility. Unrelated schema or extension changes preserve long-lived caches and query statistics. A version, database name, username or recovery-state change, or a successful configuration reload, still invalidates the plan. [Collector selection](/design/target-state-contracts/#metadata-eligibility)
 
-The v1.7.1 candidate also detects a replacement database with the same name by its PostgreSQL OID. On the first successful precheck after replacement, both direct and auto-discovered connections rebuild that database’s collectors before use. This resets cached results, predicate decisions, failure backoff and per-query statistics. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
+Version 1.7.1 also detects a replacement database with the same name by its PostgreSQL OID. On the first successful precheck after replacement, both direct and auto-discovered connections rebuild that database’s collectors before use. This resets cached results, predicate decisions, failure backoff and per-query statistics. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
 
 ## Tag System {#tag-system}
 
@@ -488,7 +488,7 @@ pg_wal_stats:
     - sync_time: {usage: COUNTER, scale: 0.001}
 ```
 
-When overriding a bundled branch, copy its full definition and keep its `name: pg_wal` and SQL aliases so dashboards still receive `pg_wal_bytes` and the other standard names. PostgreSQL 18 moves WAL timing to `pg_stat_io`. See the [v1.7.0 WAL branches](https://github.com/pgsty/pg_exporter/blob/v1.7.0/config/0400-pg_wal.yml) and the [metric migration table](/compatibility/#older-postgresql-metrics).
+When overriding a bundled branch, copy its full definition and keep its `name: pg_wal` and SQL aliases so dashboards still receive `pg_wal_bytes` and the other standard names. PostgreSQL 18 moves WAL timing to `pg_stat_io`. See the [v1.7.0 WAL branches](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0400-pg_wal.yml) and the [metric migration table](/compatibility/#older-postgresql-metrics).
 
 ### Extension-Dependent Collector {#extension-dependent-collector}
 

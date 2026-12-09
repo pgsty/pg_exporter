@@ -9,7 +9,7 @@ categories: [Guide]
 
 PG Exporter keeps SQL and metric definitions in YAML. The Go runtime loads those definitions, collects results, and serves HTTP requests. Start a change in the layer that owns the behavior.
 
-Stable **v{{< param version >}}** is the reference for the user manuals. The separate `snort` development branch contains experimental Composite, Patroni, pgBackRest, and PostgreSQL log features; they are absent from `main` and stable releases. Their contracts and status are recorded in [Design](/design/).
+The user manuals describe the **v{{< param version >}}** source. The separate `snort` development branch contains experimental Composite, Patroni, pgBackRest, and PostgreSQL log features. [Design records](/design/)
 
 ## Repository Layout {#repository-layout}
 
@@ -28,10 +28,10 @@ Stable **v{{< param version >}}** is the reference for the user manuals. The sep
 
 ## Toolchain {#toolchain}
 
-The v1.7.0 tag declares Go **1.27.4**. Use the toolchain required by the revision you build. To build the stable tag:
+The v1.7.1 source declares Go **1.27.4**. Use the toolchain in the checked-out revision’s `go.mod`. The following commands build the published tag.
 
 ```bash
-git clone --branch v{{< param version >}} https://github.com/pgsty/pg_exporter.git
+git clone --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git
 cd pg_exporter
 go mod download
 make build
@@ -155,10 +155,9 @@ GoReleaser produces:
 - amd64/arm64 Docker images and multi-architecture manifests;
 - a GitHub Release for the tag.
 
-Before tagging, align `exporter.Version`, the Makefile version, `Dockerfile` (`ARG VERSION=`), standalone `package/nfpm-*.yaml` files (verified together by `TestArchVersionSingleSourceOfTruth`), and release documentation. After the release workflow finishes, verify archive
-and package checksums, the container manifest, and the binary’s build revision.
-Then update this site’s `params.version`, download checksums, landing-page
-version data, manuals, and the relevant Design record.
+Before tagging, align `exporter.Version`, the Makefile, `Dockerfile` and standalone `package/nfpm-*.yaml` files, which are covered by `TestArchVersionSingleSourceOfTruth`. Update the manuals, the release-note draft, the homepage and its source version in `docs/hugo.yaml` (`params.version`).
+
+After publication, verify the binary revision, container manifest and release checksums. Set the version and checksums together in `docs/data/download/pg-exporter.yaml`. The download page and installation examples read the published version from that record. Publish the release notes with the tag and publication date, then update the release counts and the delivery status in the relevant design records.
 
 A local snapshot build checks packaging without publishing a release. Use the
 release workflow for tagged artifacts and verify the installed version separately

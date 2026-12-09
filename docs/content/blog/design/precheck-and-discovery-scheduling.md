@@ -32,6 +32,8 @@ After deciding to [retain Go `lib/pq`](/design/driver-compatibility/) and [rejec
 - On the primary target (or any `Server` with an `onDatabaseChange` callback), the query retains the `pg_database` subquery (`postgresMetadataSQL`).
 - On auto-discovered peripheral databases (`Forked == true` and `onDatabaseChange == nil`), the precheck runs `postgresForkedMetadataSQL`, omitting the `pg_database` subquery and discovery diff and recording only the server's own database in `s.Databases`.
 
+In the v1.7.1 candidate, a discovered database looks up its own OID in `pg_database` during that same round trip. Only the primary enumerates the other databases under normal auto-discovery. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
+
 **Partial-failure and timeout contract:**
 
 - One `s.GetConnectTimeout()` context budget covers the single precheck query.

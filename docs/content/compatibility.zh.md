@@ -15,7 +15,7 @@ categories: [参考]
 |:---|:---|:---|
 | PostgreSQL 10-18 | 默认支持 | `pg_exporter.yml` / `config/` |
 | PostgreSQL 19 | 已包含版本专用分支 | 默认配置；在实际服务器构建上检查查询结果 |
-| PostgreSQL 9.1–9.6 | 旧版采集器 | [v1.7.0 源码标签中的 `legacy/pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml) |
+| PostgreSQL 9.1–9.6 | 旧版采集器 | 对应源码版本的 `legacy/pg_exporter.yml`。[安装说明](/zh/install/#compatibility) |
 | PostgreSQL 9.0 及更早版本 | 不支持 | — |
 | PgBouncer 1.8+ | 按版本选择采集器 | `0910`-`0940` 采集器文件；连接管理数据库 |
 {.full-width .wide .expand}
@@ -38,9 +38,15 @@ v1.7.0 正式版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、`gol
 
 ### v1.7.1 候选版（待发布） {#shared-scrapes}
 
+v1.7.1 二进制（`2681679`）已以普通监控角色在 PostgreSQL 9.1–9.6 和 10–19 共 16 个版本上通过主库、流复制备库及自动发现检查。指标名、标签键与指标类型沿用 v1.7.0。
+
 采集期间到达的指标请求共享一轮采集。每个 exporter 最多接纳 32 个 HTTP 请求，包含仍在写回的请求。`promhttp_metric_handler_requests_total` 按状态码统计 HTTP 响应，`pg_exporter_scrape_total_count` 统计实际采集轮次。v1.6.0 至 v1.7.0 的已发布软件包均有两个请求名额。[采集生命周期](/zh/design/scrape-lifetime/#shared-scrapes)
 
 结果 TTL 超过 10 秒的采集器刷新失败后，下轮即可重试，连续失败则逐步退回配置的 TTL。短 TTL、显式禁用结果缓存、无界查询被取消后沿用完整 TTL 的行为均与原版兼容。查询错误计数包括命中错误缓存的采集轮次。两套随包配置都将 PgBouncer 的 fatal 查询 `SHOW LISTS` 的 TTL 调为 1 秒，使用自管 YAML 的部署可同步这项设置。[缓存控制](/zh/config/#cache-control-ttl)
+
+同名换库后，首次成功预检即使该库的旧采集状态失效。按列限制目录权限的部署，需允许监控角色在各目标库读取 `pg_catalog.pg_database` 的 `oid` 和 `datname`。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement) · [监控角色权限](/zh/security/#use-a-dedicated-database-role)
+
+PostgreSQL 9.x 备库请使用 v1.7.1 的 legacy YAML。9.1 备库的 `pg_db_age` 和 `pg_table_age` 输出 `NaN`，保留其余样本。普通监控角色在 9.1–9.3 备库读取的回放暂停状态为 `NaN`。在 9.6 备库上，`pg_recovery` 从 `*_location` 列读取恢复位点。
 
 ### Exporter v1.6.1 → v1.7.0 {#exporter-170-metrics}
 
@@ -180,7 +186,7 @@ groups:
 
 按实际目标身份调整选择器与匹配标签，并分别监控 `up` 和 `pg_up` 故障。已知的单个目标也可使用 [`absent_over_time()`](https://prometheus.io/docs/prometheus/latest/querying/functions/#absent_over_time)。仅对整个集群执行 `absent(metric)`，无法发现其他目标仍有数据时的单目标缺失。同理，`pg_recv_state != 0` 无法发现已经消失的接收器行；预期持续流复制的备库还需要单独检查接收器是否存在。
 
-## v{{< param version >}} 发布产物 {#release-artifacts}
+## v{{< download-version >}} 发布产物 {#release-artifacts}
 
 | 产物 | 操作系统 | 体系结构 |
 |:---|:---|:---|
@@ -192,7 +198,7 @@ groups:
 | Docker 镜像 | Linux 容器 | amd64、arm64 |
 {.full-width .wide .expand}
 
-发布压缩包包含二进制、合并后的默认配置、许可证、环境文件和 systemd 单元。压缩包和 RPM／DEB 随附 PostgreSQL 10 及以上版本的默认配置。使用 PostgreSQL 9.1–9.6 时，需从 v1.7.0 源码标签单独下载 legacy YAML。软件包提供的 systemd 服务适用于 Linux。[安装说明](/zh/install/#compatibility)
+发布压缩包包含二进制、合并后的默认配置、许可证、环境文件和 systemd 单元。压缩包和 RPM／DEB 随附 PostgreSQL 10 及以上版本的默认配置。使用 PostgreSQL 9.1–9.6 时，需从对应版本的源码中单独取得 legacy YAML。软件包提供的 systemd 服务适用于 Linux。[安装说明](/zh/install/#compatibility)
 
 > [!NOTE] v1.4.1 起的 RPM 包名
 > GitHub RPM 使用包名和文件名前缀 `pg-exporter`，并为旧包名 `pg_exporter` 声明 `Provides` 和 `Obsoletes`。可执行文件仍为 `pg_exporter`，配置路径为 `/etc/pg_exporter.yml`。`pigsty-infra` 的打包差异见[软件包对照](/zh/install/#file-layout)。

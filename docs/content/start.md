@@ -18,7 +18,7 @@ You can also view the metrics in the [PGSQL Exporter dashboard](https://pigsty.i
 Download the Linux archive, verify its checksum, and install the binary and collector configuration. For other platforms, packages, or Docker, use the [download page](/download/).
 
 ```bash {copy="all"}
-VERSION={{< param version >}}
+VERSION={{< download-version >}}
 ARCHIVE="pg_exporter-${VERSION}.linux-amd64.tar.gz"
 RELEASE="https://github.com/pgsty/pg_exporter/releases/download/v${VERSION}"
 curl -fLO "$RELEASE/$ARCHIVE" &&
@@ -31,7 +31,7 @@ sudo install -m 0644 "pg_exporter-${VERSION}/pg_exporter.yml" /etc/pg_exporter.y
 pg_exporter --version
 ```
 
-The checksum check should print `OK`. For example, the v1.7.0 Linux amd64 build reports `pg_exporter v1.7.0 (built with go1.27.4 on linux/amd64)`.
+The checksum check should print `OK`. The version banner should start with `pg_exporter v{{< download-version >}}` and identify the platform as `linux/amd64`.
 
 ## Create a monitoring user {#create-monitoring-user}
 

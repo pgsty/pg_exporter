@@ -1,10 +1,11 @@
 # PG Exporter install channels, consumed by the download landing section and by
-# the `download` shortcode. `version` is deliberately absent so the record
-# follows params.version in hugo.yaml, and `tag` defaults to v{version}.
+# the `download` shortcode. Update the published version and checksums together.
+# The manuals can already describe the next version in hugo.yaml.
 #
 # Only pinned channels interpolate ${version} and ${tag}; the rolling repository
 # and Pigsty channels stay bound to a moving target on purpose.
 repo: pgsty/pg_exporter
+version: "1.7.0"
 published: true
 channels:
   - id: packages

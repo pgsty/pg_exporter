@@ -7,7 +7,7 @@ icon: fa-solid fa-terminal
 categories: [参考]
 ---
 
-本页记录最新稳定版 PG Exporter **v{{< param version >}}** 的命令行选项。进程参数与
+本页记录 PG Exporter **v{{< param version >}}** 的命令行选项。进程参数与
 环境变量以本页为准；指标 YAML 与 SQL Schema 请查阅[采集器配置](/zh/config/)。
 
 ```bash

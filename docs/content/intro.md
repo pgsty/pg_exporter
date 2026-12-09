@@ -17,7 +17,7 @@ A collector is a SQL query with a YAML definition. The definition tells the expo
 
 The exporter selects queries for the PostgreSQL version, role, and installed extensions. For example, PostgreSQL 17 moved checkpoint statistics from `pg_stat_bgwriter` to `pg_stat_checkpointer`. The same collector configuration reads the appropriate view on PostgreSQL 16 and 17.
 
-On each `/metrics` request, the exporter checks the target and updates its plan if those facts have changed. Each collector can reuse its cached results until its time to live (TTL) expires. Database discovery can also collect metrics from other databases in the same instance.
+In v1.7.1, overlapping `/metrics` requests share a collection pass. Each pass checks the target, including its database OID. Replacing a database under the same name rebuilds its collectors before they run. On the same database, eligible collectors reuse cached results until their TTL expires. Auto-discovery applies these rules to the other databases in the instance.
 
 The exporter provides the HTTP endpoint. Prometheus stores the history; Grafana or another dashboard tool displays it.
 
@@ -29,7 +29,7 @@ For a PostgreSQL target, `pg_up` reports the outcome of the main database scrape
 
 ## Customize collection {#customize-collection}
 
-Start with the bundled configuration, [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/pg_exporter.yml). Add queries when you need more metrics. Each collector can have its own selection conditions, timeout, and cache TTL.
+Start with the bundled configuration, [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/pg_exporter.yml). Add queries when you need more metrics. Each collector can have its own selection conditions, timeout, and cache TTL.
 
 After you change the configuration, reload it through `/reload`. The exporter checks the new configuration before it replaces the current configuration. You do not need to compile or restart the program.
 

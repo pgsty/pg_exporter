@@ -17,7 +17,7 @@ PG Exporter 读取 PostgreSQL 或 PgBouncer 的统计信息，并将其转换为
 
 导出器根据 PostgreSQL 的版本、主备角色和已安装扩展选择查询。例如，PostgreSQL 17 将检查点统计从 `pg_stat_bgwriter` 移到了 `pg_stat_checkpointer`。同一份采集器配置在 PostgreSQL 16 和 17 上会自动查询各自的视图。
 
-每次请求 `/metrics` 时，导出器先检查目标。上述信息发生变化时，它会更新采集计划。每个采集器都可以在缓存有效期（TTL）内复用自己的查询结果。通过自动发现，还可以采集同一实例中其他数据库的指标。
+在 v1.7.1 中，采集期间到达的 `/metrics` 请求共享同一轮采集。每轮预检会读取目标库的 OID。同名换库后，导出器先重建该库的采集器，再执行查询。在同一个库上，入选的采集器可以复用 TTL 有效期内的结果。自动发现的其他数据库也遵循这套规则。
 
 导出器提供 HTTP 指标端点，Prometheus 保存历史数据，Grafana 等仪表盘工具负责展示。
 
@@ -29,7 +29,7 @@ PG Exporter 读取 PostgreSQL 或 PgBouncer 的统计信息，并将其转换为
 
 ## 自定义采集 {#customize-collection}
 
-先使用内置配置 [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v1.7.0/pg_exporter.yml)，需要更多指标时再添加查询。每个采集器都可以单独设置选择条件、超时与缓存 TTL。
+先使用内置配置 [`pg_exporter.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/pg_exporter.yml)，需要更多指标时再添加查询。每个采集器都可以单独设置选择条件、超时与缓存 TTL。
 
 修改配置后，通过 `/reload` 重载。导出器先检查新配置，再替换当前配置，无需重新编译或重启程序。
 

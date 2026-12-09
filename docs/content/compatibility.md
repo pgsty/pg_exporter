@@ -7,7 +7,7 @@ icon: fa-solid fa-layer-group
 categories: [Reference]
 ---
 
-Choose an artifact for the exporter host and a collector configuration for the database version. Then install any views or extensions required by the collectors you enable. This page describes the default configuration shipped with v{{< param version >}} and the separately maintained legacy bundle.
+Choose an artifact for the exporter host and a collector configuration for the database version. Then install any views or extensions required by the collectors you enable. This page describes the default configuration in v{{< param version >}} and the separately maintained legacy bundle.
 
 ## Database Targets {#database-targets}
 
@@ -15,7 +15,7 @@ Choose an artifact for the exporter host and a collector configuration for the d
 |:---|:---|:---|
 | PostgreSQL 10-18 | Default support | `pg_exporter.yml` / `config/` |
 | PostgreSQL 19 | Version-specific branches included | Default config; check queries against your server build |
-| PostgreSQL 9.1–9.6 | Legacy collectors | [`legacy/pg_exporter.yml` from the v1.7.0 source tag](https://github.com/pgsty/pg_exporter/blob/v1.7.0/legacy/pg_exporter.yml) |
+| PostgreSQL 9.1–9.6 | Legacy collectors | `legacy/pg_exporter.yml` from the matching source version. [Installation](/install/#compatibility) |
 | PostgreSQL 9.0 and older | Unsupported | — |
 | PgBouncer 1.8+ | Version-specific collectors | `0910`-`0940` collector files; connect to the admin database |
 {.full-width .wide .expand}
@@ -38,9 +38,15 @@ An exporter upgrade and a PostgreSQL major-version upgrade can change different 
 
 ### v1.7.1 candidate (unreleased) {#shared-scrapes}
 
+The v1.7.1 binary at `2681679` passed primary, streaming-standby and auto-discovery checks as a non-superuser on all 16 versions from PostgreSQL 9.1–9.6 and 10–19. Metric names, label keys and types carry over from v1.7.0.
+
 During collection, concurrent metrics requests share one pass. Each exporter admits up to 32 HTTP requests, including slow writers. `promhttp_metric_handler_requests_total` counts responses by status and `pg_exporter_scrape_total_count` counts collection passes. Existing v1.6.0–v1.7.0 packages have the two-request limit. [Scrape lifetime](/design/scrape-lifetime/#shared-scrapes)
 
 For result TTLs above ten seconds, the next eligible pass retries a failed refresh. Repeated failures back off to the configured TTL. Short TTLs, explicit cache bypass, and the full TTL for canceled unbounded queries retain their existing behavior. Query error counts include passes served from the error cache. Both collector bundles set the fatal PgBouncer `SHOW LISTS` TTL to one second. Sites maintaining their own YAML can copy that setting to pick up the shorter interval. [Cache control](/config/#cache-control-ttl)
+
+A same-name database replacement invalidates that database’s collector state on the first successful precheck. If catalog privileges are restricted by column, grant read access to `pg_catalog.pg_database.oid` and `datname` on each monitored database. [Database replacement](/design/target-state-contracts/#database-replacement) · [Monitoring role](/security/#use-a-dedicated-database-role)
+
+Use the v1.7.1 legacy YAML on PostgreSQL 9.x standbys. On 9.1, `pg_db_age` and `pg_table_age` report `NaN` and the remaining samples stay available. On 9.1–9.3, the replay-pause gauge reports `NaN` for a non-superuser. On 9.6, `pg_recovery` reads the recovery positions from the `*_location` columns.
 
 ### Exporter v1.6.1 → v1.7.0 {#exporter-170-metrics}
 
@@ -180,7 +186,7 @@ groups:
 
 Adapt the selector and matching labels to your target identity; monitor `up` and `pg_up` failures separately. For a known individual target, [`absent_over_time()`](https://prometheus.io/docs/prometheus/latest/querying/functions/#absent_over_time) is another option. A fleet-wide `absent(metric)` alone cannot detect one missing target while others still emit the metric. Likewise, `pg_recv_state != 0` cannot detect a receiver row that has disappeared; streaming-standby monitoring needs a separate expected-receiver presence check.
 
-## v{{< param version >}} Release Artifacts {#release-artifacts}
+## v{{< download-version >}} Release Artifacts {#release-artifacts}
 
 | Artifact | Operating system | Architectures |
 |:---|:---|:---|
@@ -192,7 +198,7 @@ Adapt the selector and matching labels to your target identity; monitor `up` and
 | Docker image | Linux container | amd64, arm64 |
 {.full-width .wide .expand}
 
-Release archives include the binary, merged default configuration, license, environment file, and systemd unit. The archives and RPM/DEB packages carry the default configuration for PostgreSQL 10 and later. For PostgreSQL 9.1–9.6, download the legacy YAML separately from the v1.7.0 source tag. The packaged systemd service is for Linux. [Installation instructions](/install/#compatibility)
+Release archives include the binary, merged default configuration, license, environment file, and systemd unit. The archives and RPM/DEB packages carry the default configuration for PostgreSQL 10 and later. For PostgreSQL 9.1–9.6, obtain the legacy YAML from the matching source version. The packaged systemd service is for Linux. [Installation instructions](/install/#compatibility)
 
 > [!NOTE] RPM name since v1.4.1
 > The GitHub RPM uses the package name and filename prefix `pg-exporter`. It provides and obsoletes the former package name `pg_exporter`. The executable is still `pg_exporter` and the configuration is `/etc/pg_exporter.yml`. See the [package comparison](/install/#file-layout) for `pigsty-infra` builds.

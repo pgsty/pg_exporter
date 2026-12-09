@@ -137,7 +137,7 @@ docker run -d \
   -v "$PWD/pg_exporter.url:/run/secrets/pg_exporter_url:ro" \
   -v "$PWD/ca.crt:/run/secrets/pg-ca.crt:ro" \
   -e PG_EXPORTER_URL_FILE=/run/secrets/pg_exporter_url \
-  pgsty/pg_exporter:{{< param version >}}
+  pgsty/pg_exporter:{{< download-version >}}
 ```
 
 Docker Compose:
@@ -145,7 +145,7 @@ Docker Compose:
 ```yaml
 services:
   pg_exporter:
-    image: pgsty/pg_exporter:{{< param version >}}
+    image: pgsty/pg_exporter:{{< download-version >}}
     restart: unless-stopped
     ports:
       - "9630:9630"
@@ -194,7 +194,7 @@ spec:
     spec:
       containers:
       - name: pg-exporter
-        image: pgsty/pg_exporter:{{< param version >}}
+        image: pgsty/pg_exporter:{{< download-version >}}
         ports:
         - { name: metrics, containerPort: 9630 }
         env:
