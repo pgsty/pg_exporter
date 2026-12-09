@@ -6,7 +6,7 @@ pgbouncer_list:
   name: pgbouncer_list
   desc: Pgbouncer entry list
   query: SHOW LISTS;
-  ttl: 10
+  ttl: 1
   min_version: 10800
   fatal: true
   tags: [ pgbouncer ]

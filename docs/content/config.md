@@ -252,6 +252,8 @@ In the development version after v1.7.0, a result expires when its age reaches t
 A failed refresh clears the old result. The error or predicate-skip result remains
 cached until the main TTL expires. Predicate results can have a separate TTL.
 
+The v1.7.0 bundles give the fatal PgBouncer `SHOW LISTS` collector a 10 s TTL. The unreleased bundles use 1 s. A cached error sets `pgbouncer_up` to 0 and skips the remaining PgBouncer collectors. The first scrape after the TTL expires retries the query. With frequent scrapes, successful results also refresh as often as once per second.
+
 ### Timeout Control {#timeout-control}
 
 Prevent queries from running too long:

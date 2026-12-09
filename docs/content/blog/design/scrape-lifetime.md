@@ -30,6 +30,12 @@ PostgreSQL 18.7 and PgBouncer 1.26.1 each returned 35 successful responses acros
 
 Seven clock-synchronized VictoriaMetrics servers scraped seven targets on their existing ten-second schedules. Over five minutes, successful PostgreSQL scrapes rose from 420 of 1,470 to 1,470 of 1,470, and PgBouncer scrapes from 615 of 1,470 to 1,470 of 1,470. All seven servers had fresh `pg:ins:buf_write_rate1m` series for every target. The original binaries were restored and all fourteen services passed their health checks.
 
+### Recovery after a failed PgBouncer collector {#pgbouncer-list-ttl}
+
+**Decided and verified on 2026-12-09. Implemented on local `main`, awaiting release.** In both the current and legacy collector bundles, the fatal `pgbouncer_list` query now caches success and failure for one second. A ten-second cached error could suppress all later PgBouncer collectors through several otherwise healthy scrapes. Limiting the change to `SHOW LISTS` preserves the retry intervals chosen for expensive queries.
+
+On PgBouncer 1.26.1, a test injected a single SQL error into the first `SHOW LISTS` request. With a scrape every 1.2 seconds, the ten-second TTL delayed recovery until 10.8 seconds. The one-second TTL restored the metrics on the next scrape at 1.2 seconds. With scrapes 10.05 seconds apart, both configurations recovered on the second scrape. Across ten scrapes 1.2 seconds apart, the shorter TTL increased query attempts from two to ten, both for a healthy target and for a persistent query failure. Tagging, package publication, production deployment and production verification are pending.
+
 ## v1.6.0 decision {#decision}
 
 Queries previously derived their contexts from `context.Background()`, allowing work to continue after the metrics client disconnected. More HTTP requests could wait indefinitely for the exporter lock. Bound this work while preserving failure isolation and cache reuse.
