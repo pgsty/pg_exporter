@@ -6,12 +6,12 @@ pg_recovery:
   desc: PostgreSQL control recovery metrics (9.6)
   query: |
     SELECT min_recovery_end_timeline AS min_timeline,
-      (('x' || lpad(split_part(min_recovery_end_lsn::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
-       + ('x' || lpad(split_part(min_recovery_end_lsn::text, '/', 2), 8, '0'))::bit(32)::bigint) AS min_lsn,
-      (('x' || lpad(split_part(backup_start_lsn::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
-       + ('x' || lpad(split_part(backup_start_lsn::text, '/', 2), 8, '0'))::bit(32)::bigint)     AS backup_start_lsn,
-      (('x' || lpad(split_part(backup_end_lsn::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
-       + ('x' || lpad(split_part(backup_end_lsn::text, '/', 2), 8, '0'))::bit(32)::bigint)       AS backup_end_lsn,
+      (('x' || lpad(split_part(min_recovery_end_location::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
+       + ('x' || lpad(split_part(min_recovery_end_location::text, '/', 2), 8, '0'))::bit(32)::bigint) AS min_lsn,
+      (('x' || lpad(split_part(backup_start_location::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
+       + ('x' || lpad(split_part(backup_start_location::text, '/', 2), 8, '0'))::bit(32)::bigint)     AS backup_start_lsn,
+      (('x' || lpad(split_part(backup_end_location::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
+       + ('x' || lpad(split_part(backup_end_location::text, '/', 2), 8, '0'))::bit(32)::bigint)       AS backup_end_lsn,
       end_of_backup_record_required AS require_record
     FROM pg_control_recovery();
   ttl: 10

@@ -67,7 +67,8 @@ pg_table_91:
   desc: PostgreSQL table metrics 9.1-9.3 (no n_mod_since_analyze)
   query: |-
     SELECT CURRENT_CATALOG AS datname, nsp.nspname || '.' || c.relname AS relname, c.oid AS relid, ascii(c.relkind) AS kind,
-       c.relpages AS pages, c.reltuples AS tuples, c.relfrozenxid AS frozenxid, age(c.relfrozenxid) AS age, c.relnatts AS ncols,
+       c.relpages AS pages, c.reltuples AS tuples, c.relfrozenxid AS frozenxid,
+       CASE WHEN current_setting('server_version_num')::int >= 90200 OR NOT pg_is_in_recovery() THEN age(c.relfrozenxid) END AS age, c.relnatts AS ncols,
        psut.seq_scan,psut.seq_tup_read,psut.idx_scan,psut.idx_tup_fetch,psut.seq_scan + psut.idx_scan AS tbl_scan, psut.seq_tup_read + psut.idx_tup_fetch AS tup_read,
        psut.n_tup_ins,psut.n_tup_upd,psut.n_tup_del,(psut.n_tup_ins + psut.n_tup_upd + psut.n_tup_del) AS n_tup_mod,psut.n_tup_hot_upd,psut.n_live_tup,psut.n_dead_tup,
        NULL::BIGINT AS n_mod_since_analyze, psut.last_vacuum,psut.last_autovacuum,psut.last_analyze,psut.last_autoanalyze,

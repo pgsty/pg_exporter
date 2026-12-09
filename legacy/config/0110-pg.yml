@@ -71,7 +71,8 @@ pg_replica_only:
       CASE WHEN pg_last_xlog_receive_location() = pg_last_xlog_replay_location() THEN 0
           ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END AS lag,
       pg_is_in_recovery() AS is_in_recovery,
-      pg_is_xlog_replay_paused() AS is_wal_replay_paused;
+      CASE WHEN current_setting('server_version_num')::int >= 90400 OR current_setting('is_superuser')::boolean
+           THEN pg_is_xlog_replay_paused() END AS is_wal_replay_paused;
 
   tags: [ cluster, replica ]
   ttl: 1

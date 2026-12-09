@@ -127,7 +127,8 @@ pg_replica_only:
       CASE WHEN pg_last_xlog_receive_location() = pg_last_xlog_replay_location() THEN 0
           ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END AS lag,
       pg_is_in_recovery() AS is_in_recovery,
-      pg_is_xlog_replay_paused() AS is_wal_replay_paused;
+      CASE WHEN current_setting('server_version_num')::int >= 90400 OR current_setting('is_superuser')::boolean
+           THEN pg_is_xlog_replay_paused() END AS is_wal_replay_paused;
 
   tags: [ cluster, replica ]
   ttl: 1
@@ -969,12 +970,12 @@ pg_recovery:
   desc: PostgreSQL control recovery metrics (9.6)
   query: |
     SELECT min_recovery_end_timeline AS min_timeline,
-      (('x' || lpad(split_part(min_recovery_end_lsn::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
-       + ('x' || lpad(split_part(min_recovery_end_lsn::text, '/', 2), 8, '0'))::bit(32)::bigint) AS min_lsn,
-      (('x' || lpad(split_part(backup_start_lsn::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
-       + ('x' || lpad(split_part(backup_start_lsn::text, '/', 2), 8, '0'))::bit(32)::bigint)     AS backup_start_lsn,
-      (('x' || lpad(split_part(backup_end_lsn::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
-       + ('x' || lpad(split_part(backup_end_lsn::text, '/', 2), 8, '0'))::bit(32)::bigint)       AS backup_end_lsn,
+      (('x' || lpad(split_part(min_recovery_end_location::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
+       + ('x' || lpad(split_part(min_recovery_end_location::text, '/', 2), 8, '0'))::bit(32)::bigint) AS min_lsn,
+      (('x' || lpad(split_part(backup_start_location::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
+       + ('x' || lpad(split_part(backup_start_location::text, '/', 2), 8, '0'))::bit(32)::bigint)     AS backup_start_lsn,
+      (('x' || lpad(split_part(backup_end_location::text, '/', 1), 8, '0'))::bit(32)::bigint * 4294967296
+       + ('x' || lpad(split_part(backup_end_location::text, '/', 2), 8, '0'))::bit(32)::bigint)       AS backup_end_lsn,
       end_of_backup_record_required AS require_record
     FROM pg_control_recovery();
   ttl: 10
@@ -1212,7 +1213,8 @@ pg_db_91:
   name: pg_db
   desc: PostgreSQL database stats from pg_stat_database (9.1, fewer columns)
   query: |-
-    SELECT d.datname, datid,age(datfrozenxid) AS age, datistemplate AS is_template, datallowconn AS allow_conn, datconnlimit AS conn_limit, datfrozenxid::TEXT::BIGINT as frozen_xid,
+    SELECT d.datname, datid,
+      CASE WHEN NOT pg_is_in_recovery() THEN age(datfrozenxid) END AS age, datistemplate AS is_template, datallowconn AS allow_conn, datconnlimit AS conn_limit, datfrozenxid::TEXT::BIGINT as frozen_xid,
       numbackends,xact_commit,xact_rollback,xact_rollback + xact_commit AS xact_total, blks_read,blks_hit,blks_read + blks_hit AS blks_access,tup_returned,tup_fetched,tup_inserted,tup_updated,tup_deleted,tup_inserted + tup_updated + tup_deleted AS tup_modified,
       conflicts, 0::BIGINT AS temp_files, 0::BIGINT AS temp_bytes, 0::BIGINT AS deadlocks, 0::BIGINT AS blk_read_time, 0::BIGINT AS blk_write_time,
       extract(EPOCH FROM stats_reset) AS reset_time
@@ -1341,7 +1343,8 @@ pg_table_91:
   desc: PostgreSQL table metrics 9.1-9.3 (no n_mod_since_analyze)
   query: |-
     SELECT CURRENT_CATALOG AS datname, nsp.nspname || '.' || c.relname AS relname, c.oid AS relid, ascii(c.relkind) AS kind,
-       c.relpages AS pages, c.reltuples AS tuples, c.relfrozenxid AS frozenxid, age(c.relfrozenxid) AS age, c.relnatts AS ncols,
+       c.relpages AS pages, c.reltuples AS tuples, c.relfrozenxid AS frozenxid,
+       CASE WHEN current_setting('server_version_num')::int >= 90200 OR NOT pg_is_in_recovery() THEN age(c.relfrozenxid) END AS age, c.relnatts AS ncols,
        psut.seq_scan,psut.seq_tup_read,psut.idx_scan,psut.idx_tup_fetch,psut.seq_scan + psut.idx_scan AS tbl_scan, psut.seq_tup_read + psut.idx_tup_fetch AS tup_read,
        psut.n_tup_ins,psut.n_tup_upd,psut.n_tup_del,(psut.n_tup_ins + psut.n_tup_upd + psut.n_tup_del) AS n_tup_mod,psut.n_tup_hot_upd,psut.n_live_tup,psut.n_dead_tup,
        NULL::BIGINT AS n_mod_since_analyze, psut.last_vacuum,psut.last_autovacuum,psut.last_analyze,psut.last_autoanalyze,
