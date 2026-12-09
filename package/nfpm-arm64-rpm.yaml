@@ -1,7 +1,7 @@
 name: "pg-exporter"
 arch: "arm64"
 platform: "linux"
-version: "v1.7.0"
+version: "v1.7.1"
 release: "1"
 version_schema: semver
 maintainer: Ruohang Feng <rh@vonng.com>

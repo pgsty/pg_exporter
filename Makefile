@@ -4,7 +4,7 @@
 # License   :   Apache-2.0 @ https://github.com/pgsty/pg_exporter
 # Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
-VERSION               ?= v1.7.0
+VERSION               ?= v1.7.1
 DOCKER_REPO           ?= pgsty/pg_exporter
 GOLANGCI_LINT_VERSION ?= v2.15.0
 BUILD_DATE   := $(shell date '+%Y%m%d%H%M%S')
