@@ -139,6 +139,45 @@ Run the collector SQL manually as the monitoring user in the same database. Pres
 
 If you replaced a database under the same name, check which connection produces the metric. In v1.7.1 the first successful precheck on the replacement refreshes its table samples. Cluster-wide collectors running on the primary connection, such as `pg_size`, still report their last observation until their own TTL expires. [Database replacement](/design/target-state-contracts/#database-replacement)
 
+### Missing `pg_query` samples or only monitoring queries {#pg-query}
+
+When `pg_query` fails, HTTP can still return 200 with `pg_up` at 1. Check whether `/explain` selects the [expected branch](/compatibility/#pg-stat-statements). Log in as the monitoring user to the exporter's **main connection database**. If the second query returns no rows, the extension is absent there.
+
+```sql
+SELECT current_database(), current_user, current_setting('search_path');
+SELECT e.extversion, n.nspname, a.default_version
+FROM pg_catalog.pg_extension e
+JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+LEFT JOIN pg_catalog.pg_available_extensions a ON a.name = e.extname
+WHERE e.extname = 'pg_stat_statements';
+```
+
+Run only the statement for your server version. These checks read statistics without displaying SQL text. A `LIMIT 0` check can validate column names but skips the call that verifies preloading.
+
+```sql
+-- PG17+
+SELECT queryid, total_exec_time, wal_bytes, shared_blk_read_time, shared_blk_write_time
+FROM pg_stat_statements(false) LIMIT 1;
+-- PG13–16
+SELECT queryid, total_exec_time, wal_bytes, blk_read_time, blk_write_time
+FROM pg_stat_statements(false) LIMIT 1;
+-- PG9.4–12
+SELECT queryid, total_time, blk_read_time, blk_write_time
+FROM pg_stat_statements(false) LIMIT 1;
+-- PG9.1–9.3
+SELECT md5(query), total_time FROM pg_stat_statements LIMIT 1;
+```
+
+| Symptom | Next step |
+|---|---|
+| `42703` missing column | Check installed definitions. PG13–16 needs `total_exec_time` and `wal_bytes`, introduced in 1.8. PG17+ needs shared block timings, introduced in 1.11. Replacing server binaries leaves the database definitions unchanged. |
+| `42883` undefined function or `42501` permission denied | Check the Boolean argument signature, the extension schema in the effective `search_path`, schema USAGE and function EXECUTE privileges. |
+| `55000` requesting preload | Have an administrator add `pg_stat_statements` to `shared_preload_libraries` while preserving existing entries and schedule a PostgreSQL restart. |
+| Statistics readable but application statements missing | Check tracking in application sessions, query ID computation on PG14+ and the filter. Only entries with `userid <> 10 AND calls > 4` enter the ranking. The top 128 groups by calls cover the whole instance. [Configure, verify or revert a dedicated login](/deploy/#monitoring-sql) |
+| Other users' statements collapse into `query=""` | Hidden `queryid` values group together as NULL per database. On PG10+ check `pg_read_all_stats` membership, included in `pg_monitor`. Ordinary logins have this limitation on PG9.4–9.6. Earlier branches hash masked query text and cannot distinguish those statements either. |
+
+If an upgrade is needed, have the administrator check the upgrade path and dependencies, then run `ALTER EXTENSION pg_stat_statements UPDATE` in the corresponding database on the writable primary. For example, 1.10 to 1.11 recreates the view. Dependent views may block the update (`2BP01`). Plan their migration and avoid cascading drops. After the next actual refresh (default TTL 10 seconds), verify the expected `pg_query_calls` samples and check that `pg_exporter_query_scrape_error_count{query="pg_query"}` stops increasing. [Upstream module](https://www.postgresql.org/docs/18/pgstatstatements.html) · [Updating extensions](https://www.postgresql.org/docs/18/sql-alterextension.html)
+
 ## Scrapes Are Slow or Time Out {#scrapes-are-slow-or-time-out}
 
 For an HTTP 503 from `/metrics`, use `curl -i` to read the response body. Since v1.6.0, the handler returns one of two messages when the connection still permits a response.

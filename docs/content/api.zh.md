@@ -107,13 +107,15 @@ PostgreSQL 的内置指标前缀默认为 `pg`，PgBouncer 默认为 `pgbouncer`
 
 初始化后，HTTP 健康状态只由每秒一次的后台探测更新。慢采集不再占用探测所需的锁，采集完成也不会覆盖更新的探测结果。HTTP 健康请求只读取快照，不执行 SQL。`pg_up` 与 `pg_in_recovery` 仍属于采集指标：fatal 采集器失败可能使 `pg_up` 为 0，而数据库可达时 `/up` 仍返回 200。PostgreSQL 主连接池最多三个连接，PgBouncer 最多两个，每个发现数据库最多一个。
 
+**开发版（v1.7.2 之后）** 只有在生效的 `--connect-timeout`（默认 100 毫秒）到期前成功的探测才能刷新角色。快照从上次发布时起算，有效期为两秒加上该超时（默认共 2.1 秒）。过期后，`/up`、`/primary`、`/replica` 及其别名均返回 `503 unknown`，直到发布新的探测结果。v1.7.2 会继续返回旧快照。[探测有效期](/zh/design/target-state-contracts/#probe-expiry)
+
 | 响应正文 | HTTP 状态 | 含义 |
 |:---|:---|:---|
 | `primary` | 200 | 目标可达，且未处于恢复模式 |
 | `replica` | 200 | 目标可达，且处于恢复模式 |
 | `starting` | 503 | PostgreSQL 在健康探测时返回 SQLSTATE `57P03` |
 | `down` | 503 | 目标探测失败 |
-| `unknown` | 503 | 尚无健康状态 |
+| `unknown` | 503 | 尚无健康快照或快照已过期 |
 
 ```bash
 curl -i http://127.0.0.1:9630/up
@@ -182,6 +184,8 @@ backend pg_replicas
 使用 `/read` 可将读流量发往主库或从库。Pigsty 的默认服务由 HAProxy 检查 8008 端口上的 Patroni REST API，详见 [Pigsty 的 PostgreSQL 服务](https://pigsty.cc/docs/pgsql/service/)。
 
 ## 运维端点 {#operational-endpoints}
+
+**开发版（v1.7.2 之后）** 启动和重载会拒绝与当前模式的内置指标同名的采集器输出，例如默认命名空间中的 `pg_up`。重载被拒绝时保留旧计划及缓存。`--namespace` 决定保留哪些名称，`--disable-intro` 解除保留。多语句查询只取第一个结果集，关闭结果集时收到错误会使整个采集器失败。关闭结果缓存后，`pg_exporter_query_cache_ttl` 报告零。`/explain` 与 `--dry-run` 用 `timeout: -1` 表示已关闭查询超时。[采集结果](/zh/design/collector-results/#publication)
 
 ### GET /reload / POST /reload {#get-reload--post-reload}
 

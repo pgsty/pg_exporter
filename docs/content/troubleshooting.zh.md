@@ -139,6 +139,45 @@ pg_exporter_query_scrape_error_count > 0
 
 同名换库后，先确认指标来自哪条连接。在 v1.7.1 中，替换库首次预检成功后就会刷新该库的表指标。`pg_size` 等实例级采集器在主连接上运行，按各自的 TTL 刷新对其他库的观测。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
 
+### `pg_query` 缺失或只剩监控 SQL {#pg-query}
+
+`pg_query` 失败时，HTTP 仍可返回 200，`pg_up` 仍可为 1。先检查 `/explain` 是否选中[对应分支](/zh/compatibility/#pg-stat-statements)。用监控账号登录 exporter 的**主连接数据库**，核对安装位置。第二条查询无行表示该库未安装扩展。
+
+```sql
+SELECT current_database(), current_user, current_setting('search_path');
+SELECT e.extversion, n.nspname, a.default_version
+FROM pg_catalog.pg_extension e
+JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace
+LEFT JOIN pg_catalog.pg_available_extensions a ON a.name = e.extname
+WHERE e.extname = 'pg_stat_statements';
+```
+
+只执行匹配服务器版本的一条语句。以下检查会实际读取统计，不显示 SQL 文本。`LIMIT 0` 可以检查列名，但无法确认模块已经预加载。
+
+```sql
+-- PG17+
+SELECT queryid, total_exec_time, wal_bytes, shared_blk_read_time, shared_blk_write_time
+FROM pg_stat_statements(false) LIMIT 1;
+-- PG13–16
+SELECT queryid, total_exec_time, wal_bytes, blk_read_time, blk_write_time
+FROM pg_stat_statements(false) LIMIT 1;
+-- PG9.4–12
+SELECT queryid, total_time, blk_read_time, blk_write_time
+FROM pg_stat_statements(false) LIMIT 1;
+-- PG9.1–9.3
+SELECT md5(query), total_time FROM pg_stat_statements LIMIT 1;
+```
+
+| 现象 | 下一步 |
+|---|---|
+| `42703` 缺列 | 核对扩展定义。PG13–16 用到 1.8 引入的 `total_exec_time` 和 `wal_bytes`。PG17+ 用到 1.11 引入的共享块计时列。升级服务器二进制不会自动更新库内定义。 |
+| `42883` 找不到函数，或 `42501` 权限不足 | 核对布尔参数签名、扩展所在模式是否在有效的 `search_path` 中，以及监控账号的模式 USAGE 和函数 EXECUTE 权限。 |
+| `55000` 提示必须预加载 | 由管理员核对 `shared_preload_libraries`，保留现有模块并添加 `pg_stat_statements`，安排重启 PostgreSQL。 |
+| 能读取但没有业务查询 | 检查业务会话的跟踪设置、PG14+ 的查询 ID 计算以及筛选条件。仅 `userid <> 10 AND calls > 4` 的条目参与分组，整个实例按调用次数取前 128 组。[专用监控账号的设置、验证与撤销](/zh/deploy/#monitoring-sql) |
+| 不同用户的查询合并为 `query=""` | 普通账号看不到其他用户的 `queryid` 时，NULL 会按库归到同一组。PG10+ 核对 `pg_read_all_stats` 权限（`pg_monitor` 包含它）。PG9.4–9.6 普通账号存在此限制。更早的分支对被遮蔽的查询文本取哈希也无法区分这些语句。 |
+
+确认需要升级后，由管理员核对升级路径和依赖对象，再在可写主库的对应数据库中执行 `ALTER EXTENSION pg_stat_statements UPDATE`。例如 1.10 升至 1.11 会重建视图，依赖该视图的自建对象可能阻止升级（`2BP01`）。先规划这些对象的迁移，避免直接级联删除。等待下一次实际刷新（默认 TTL 10 秒），确认预期的 `pg_query_calls` 样本恢复，错误计数 `pg_exporter_query_scrape_error_count{query="pg_query"}` 不再增长。[上游模块说明](https://www.postgresql.org/docs/18/pgstatstatements.html) · [扩展升级](https://www.postgresql.org/docs/18/sql-alterextension.html)
+
 ## 抓取缓慢或超时 {#scrapes-are-slow-or-time-out}
 
 `/metrics` 返回 HTTP 503 时，用 `curl -i` 查看响应正文。自 v1.6.0 起，只要连接仍能返回响应，就可以从以下两条消息判断原因。

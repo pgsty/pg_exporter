@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lib/pq"
@@ -82,6 +83,95 @@ func TestHealthProbeDoesNotWaitForScrape(t *testing.T) {
 	stopped := make(chan struct{})
 	go func() { e.health.stop(); close(stopped) }()
 	awaitTest(t, stopped)
+}
+
+func TestBlockedHealthProbeExpiresAndRecovers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		s := contextTestServer(t, func(context.Context, string) (driver.Rows, error) {
+			<-release // the driver can still be waiting for a reply after the deadline
+			return scalarRows(false), nil
+		})
+		s.Recovery = true
+		s.ConnectTimeout = 750
+		e, err := newExporterWithServerFactory("", func(string, ...ServerOpt) *Server { return s })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer e.Close()
+		defer func() {
+			select {
+			case <-release:
+			default:
+				close(release)
+			}
+		}()
+		synctest.Wait()
+		time.Sleep(2750*time.Millisecond - time.Nanosecond)
+		if !e.Up() || !e.Recovery() {
+			t.Fatalf("observation expired early: %s", e.Status())
+		}
+		time.Sleep(time.Nanosecond)
+		if e.Up() || e.Recovery() || e.Status() != "unknown" {
+			t.Fatalf("stale role: %s", e.Status())
+		}
+		for _, role := range []healthState{healthStatusUnknown, healthStatusPrimary, healthStatusReplica} {
+			w := httptest.NewRecorder()
+			e.writeHealth(w, role)
+			if w.Code != 503 || w.Body.String() != "unknown" {
+				t.Fatalf("%s returned %d %q", role, w.Code, w.Body.String())
+			}
+		}
+		close(release)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if !e.Up() || e.Recovery() || e.Status() != "primary" {
+			t.Fatalf("new observation not published: %s", e.Status())
+		}
+	})
+}
+
+func TestProbeAtDeadlineDoesNotRefreshRole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := healthMonitor{probeTimeout: 100 * time.Millisecond}
+		h.set(true, true, false)
+		err := h.probe(t.Context(), func(context.Context) (bool, bool, bool, error) {
+			time.Sleep(h.probeTimeout)
+			return true, false, false, nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || h.state() != healthStatusReplica {
+			t.Fatalf("at deadline: err=%v state=%s", err, h.text())
+		}
+		time.Sleep(2 * healthProbeInterval)
+		if h.state() != healthStatusUnknown {
+			t.Fatalf("late probe extended the original snapshot: %s", h.text())
+		}
+	})
+}
+
+func TestLateProbeCannotRepublishExpiredRole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := healthMonitor{probeTimeout: 100 * time.Millisecond}
+		h.set(true, true, false)
+		// The driver can finish draining a result after the query deadline
+		// and still return a row read before the server was promoted.
+		err := h.probe(t.Context(), func(context.Context) (bool, bool, bool, error) {
+			time.Sleep(3 * time.Second)
+			if h.state() != healthStatusUnknown {
+				t.Fatal("the previous role should have expired")
+			}
+			return true, true, false, nil
+		})
+		if !errors.Is(err, context.DeadlineExceeded) || h.state() != healthStatusUnknown {
+			t.Fatalf("late result: err=%v state=%s", err, h.text())
+		}
+		err = h.probe(t.Context(), func(context.Context) (bool, bool, bool, error) {
+			return true, false, false, nil
+		})
+		if err != nil || h.state() != healthStatusPrimary {
+			t.Fatalf("fresh result: err=%v state=%s", err, h.text())
+		}
+	})
 }
 
 func TestHealthMonitorStopCancelsBlockedProbe(t *testing.T) {

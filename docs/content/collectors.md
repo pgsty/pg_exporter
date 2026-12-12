@@ -17,6 +17,8 @@ Since v1.7.0, PgBouncer 1.26+ exposes the counter `pgbouncer_stat_total_client_l
 
 Before upgrading PostgreSQL or replacing the collector configuration, review the [metric compatibility and migration tables](/compatibility/#metric-compatibility). They distinguish v1.5.0 label/state corrections, PG19 additions and semantic changes, and metrics removed at earlier PostgreSQL version boundaries, with checks for missing-series alerts.
 
+**Unreleased changes after v1.7.2.** With the updated YAML, `pg_meta_info` uses `N/A` for `primary_conninfo`, `pg_seq_last_value` becomes a Gauge, and `pg_wait_count` excludes the backend running the query. Groups with no other backends disappear. `pg_xact_xnum` counts XIDs listed in the snapshot, so a read-only transaction without an XID does not contribute. The updated binary treats a discovered database named `pgbouncer` as PostgreSQL. A direct connection to that name still selects the PgBouncer admin protocol. [Collector changes](/design/collector-results/#observations)
+
 ## Find the raw metric behind a dashboard {#find-a-metric}
 
 Pigsty’s PGSQL Database dashboard uses `pg:db:xact_commit_rate1m` to show commits per second for the selected database. Look up that name in Pigsty’s metric index to find the recording rule `rate(pg_db_xact_commit[1m])`. Pigsty’s `vmalert` evaluates the rule and writes the result to VictoriaMetrics. [PGSQL Database dashboard](https://pigsty.io/docs/pgsql/dashboard/database/pgsql-database/) · [Recording metric index](https://pigsty.io/docs/pgsql/metric/#recording-metric-index)
@@ -80,7 +82,7 @@ The file links open the published v{{< download-version >}} bundle. In v1.7.1, t
 | [`0410-pg_activity.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0410-pg_activity.yml) | `pg_activity` | Backend counts by database and state |
 | [`0420-pg_wait.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0420-pg_wait.yml) | `pg_wait` | Backend waits by wait-event type |
 | [`0430-pg_backend.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0430-pg_backend.yml) | `pg_backend` | Backend counts grouped by `backend_type` |
-| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0440-pg_xact.yml) | `pg_xact` | Transaction snapshot boundaries and active transaction count |
+| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0440-pg_xact.yml) | `pg_xact` | Snapshot bounds and the number of in-progress XIDs listed in the snapshot |
 | [`0450-pg_xact_age.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0450-pg_xact_age.yml) | `pg_xact_age` | PG10+ per-database open and idle-in-transaction age snapshot histograms |
 | [`0460-pg_lock.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0460-pg_lock.yml) | `pg_lock` | Lock distribution by database and mode |
 | [`0470-pg_lock_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0470-pg_lock_stat.yml) | `pg_lock_stat` | PG19 cluster-wide lock wait and fast-path overflow counters |
@@ -165,12 +167,22 @@ The v1.5.0 configuration corrects subscription identity and receiver states. Rev
 | connecting (PG19+) | 5 | restarting | 8 |
 | unknown / NULL | -1 | stopped | 9 |
 
+### Standby lag with pg_lag {#replica-lag}
+
+**Development version after v1.7.2.** Update and reload the configuration containing `0110-pg.yml`. Primaries still report zero. A standby estimates lag only when the WAL receiver visibly reports `streaming`. Matching receive and replay LSNs give zero. Otherwise the estimate is the age of the last replayed transaction timestamp in seconds. Disconnected receivers, archive-only recovery and hidden state give `NaN`.
+
+On PG10+, a login without `pg_read_all_stats` privileges may see `NaN` even while streaming because the receiver status is hidden. The built-in `pg_monitor` role includes these privileges. Standbys on PG9.1–9.5 and ordinary monitoring logins on PG9.6 always get `NaN`. Do not grant `SUPERUSER` just to obtain a lag estimate.
+
+Zero only indicates that replay caught up with locally received WAL. The receiver may still be unaware of a network interruption. A threshold such as `pg_lag > 1` also misses unknown values. [Check the receiver separately](/compatibility/#missing-metric-alerts) where continuous streaming is expected. Neither `pg_up` nor `/replica` tests replication progress. [Design and verification](/design/replication-collector-contracts/#replica-lag)
+
+PG9.6+ grants EXECUTE on `pg_catalog.pg_stat_get_wal_receiver()` by default. If system function permissions have been restricted, run `SELECT has_function_privilege('pg_catalog.pg_stat_get_wal_receiver()', 'EXECUTE')` as the monitoring login before rollout. A false result will cause the base query to fail. Replace the entire `CASE … END AS lag` in the standby branch with `NULL::float AS lag` to retain the other metrics. Revoking only read access to the receiver view still allows the base query to report unknown lag.
+
 ## Cardinality and Cost {#cardinality-and-cost}
 
 Per-relation and per-query collectors are the main cardinality drivers. Review these before enabling them on a large estate:
 
 - Per database, `pg_table` selects up to 256 relations by `relpages`, `pg_index` up to 512 indexes by `idx_tup_read`, and `pg_func` up to 128 schema-qualified function names by total time. Overloaded functions with the same name are grouped. `pg_seq` returns up to 128 sequences: since v1.7.0, `pg_table`, `pg_index`, and `pg_seq` break ties by ascending OID (`pg_seq` excludes other sessions' temporary schemas and reports `NaN` for `pg_seq_last_value` while keeping I/O counters when the role lacks `USAGE` or `SELECT` on a sequence).
-- `pg_query` filters `pg_stat_statements` to `userid != 10` and `calls > 4`, then groups by database and query ID and returns the 128 groups with the most calls, or all groups if fewer qualify.
+- `pg_query` filters `pg_stat_statements` to `userid != 10` and `calls > 4`, then groups by database and query ID and returns the 128 groups with the most calls, or all groups if fewer qualify. Check [extension compatibility](/compatibility/#pg-stat-statements) after a major upgrade and [tracking on the monitoring login](/deploy/#monitoring-sql) if monitoring SQL dominates the ranking.
 - `pg_table_size` returns up to 256 ordinary tables per database by total size. The optional table and index bloat queries each return up to 64 rows, ordered by the total size in bytes of the table or index, largest first. The row limits bound the output, while calculating and sorting the candidates can still be expensive.
 - Wait-event sampling uses an extension and can emit dimensions that vary with workload.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -213,6 +214,9 @@ func (e *Exporter) Reload() error {
 	if err := validateConstLabelConflicts(e.constLabels, queries, e.disableIntro); err != nil {
 		return fmt.Errorf("invalid configuration with current constant labels: %w", err)
 	}
+	if err := e.validateBuiltInFamilies(queries); err != nil {
+		return err
+	}
 
 	e.lock.Lock()
 	defer e.lock.Unlock()
@@ -274,6 +278,34 @@ func (e *Exporter) setupInternalMetrics() {
 	}
 	e.metrics = newInternalMetrics(e.namespace, e.constLabels)
 	e.health.reset()
+}
+
+// A query may share names with another version or role branch, but the
+// built-in families of this target are reserved across all such branches.
+func (e *Exporter) validateBuiltInFamilies(queries map[string]*Query) error {
+	if e.disableIntro || e.metrics == nil {
+		return nil
+	}
+	for _, branch := range slices.Sorted(maps.Keys(queries)) {
+		q := queries[branch]
+		if q.Skip || q.HasTag("pgbouncer") != e.pgbouncerMode {
+			continue
+		}
+		for _, key := range q.MetricNames {
+			column := q.Columns[key]
+			name := q.MetricFullName(column)
+			families := []string{name}
+			if column.IsHistogram() {
+				families = histogramFamilyNames(name)
+			}
+			for _, family := range families {
+				if e.metrics.families[family] {
+					return fmt.Errorf("query %q conflicts with built-in metric %q", branch, family)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 /* ================ Auto-Discovery ================ */
@@ -499,6 +531,11 @@ func newExporterWithServerFactory(dsn string, serverFactory func(string, ...Serv
 		WithServerTags(e.tags),
 		WithServerConnectTimeout(e.connectTimeout),
 	)
+	e.pgbouncerMode = e.server.PgbouncerMode
+	e.setupInternalMetrics()
+	if err := e.validateBuiltInFamilies(e.queries); err != nil {
+		return nil, err
+	}
 	if e.autoDiscovery {
 		logInfof("auto discovery is enabled, excludeDatabase=%v, includeDatabase=%v", e.excludeDatabase, e.includeDatabase)
 		e.server.onDatabaseChange = e.OnDatabaseChange
@@ -515,8 +552,7 @@ func newExporterWithServerFactory(dsn string, serverFactory func(string, ...Serv
 		logErrorf("fail connecting to primary server: %s (startup will continue)", err.Error())
 	}
 
-	e.pgbouncerMode = e.server.PgbouncerMode
-	e.setupInternalMetrics()
+	e.health.probeTimeout = e.server.GetConnectTimeout()
 	e.updateHealthStateFromServer()
 	e.health.start(e.server.probeHealthContext)
 	return e, nil

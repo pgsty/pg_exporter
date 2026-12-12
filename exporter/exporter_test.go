@@ -200,6 +200,62 @@ func TestHealthStateHelpers(t *testing.T) {
 	}
 }
 
+func TestBuiltInMetricConflicts(t *testing.T) {
+	const collision = "custom:\n  name: pg\n  query: SELECT 1 AS v\n  metrics: [{v: {usage: GAUGE, rename: up}}]\n"
+	factory := func(dsn string, opts ...ServerOpt) *Server {
+		s := NewServer(dsn, opts...)
+		s.beforeScrape = func(context.Context, *Server) error { return nil }
+		return s
+	}
+	for _, tc := range []struct {
+		name, database, yaml, want string
+		opts                       []ExporterOpt
+	}{
+		{"renamed", "postgres", collision, "pg_up", nil},
+		{"disabled", "postgres", collision, "", []ExporterOpt{WithIntroDisabled(true)}},
+		{"skipped", "postgres", collision + "  skip: true\n", "", nil},
+		{"other mode", "postgres", collision + "  tags: [pgbouncer]\n", "", nil},
+		{"other namespace", "postgres", collision, "", []ExporterOpt{WithNamespace("custom")}},
+		{"custom namespace", "postgres", strings.Replace(collision, "name: pg", "name: custom", 1), "custom_up", []ExporterOpt{WithNamespace("custom")}},
+		{"pooler", "pgbouncer", strings.Replace(collision, "name: pg", "name: pgbouncer", 1) + "  tags: [pgbouncer]\n", "pgbouncer_up", nil},
+		{"build", "postgres", strings.Replace(collision, "rename: up", "rename: exporter_build_info", 1), "pg_exporter_build_info", nil},
+		{"dynamic", "postgres", strings.Replace(collision, "rename: up", "rename: exporter_query_cache_ttl", 1), "pg_exporter_query_cache_ttl", nil},
+		{"histogram", "postgres", strings.Replace(collision, "GAUGE, rename: up", "HISTOGRAM, rename: exporter_scrape_total, bucket: [1]", 1), "pg_exporter_scrape_total_count", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := append(tc.opts, WithConfigReader(strings.NewReader(tc.yaml)))
+			e, err := newExporterWithServerFactory("postgres://localhost/"+tc.database, factory, opts...)
+			if e != nil {
+				defer e.Close()
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("startup error = %v, want %q", err, tc.want)
+			}
+		})
+	}
+
+	path := filepath.Join(t.TempDir(), "config.yml")
+	if err := os.WriteFile(path, []byte(blockingCollector), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e, err := newExporterWithServerFactory("postgres://localhost/postgres", factory, WithConfig(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	e.server.Plan()
+	old := e.server.Collectors[0]
+	if err := os.WriteFile(path, []byte(collision), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	e.ReloadFunc(rec, httptest.NewRequest(http.MethodPost, "/reload", nil))
+	if rec.Code != 500 || !strings.Contains(rec.Body.String(), "pg_up") || e.queries["slow"] != old.Query ||
+		!e.server.Planned || len(e.server.Collectors) != 1 || e.server.Collectors[0] != old {
+		t.Fatalf("conflicting reload changed the plan or returned %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestReloadUpdatesQueriesInPlaceAndNoDeadlock(t *testing.T) {
 	s := NewServer("postgresql://u:p@localhost:5432/postgres")
 	s.beforeScrape = func(_ context.Context, _ *Server) error { return nil }

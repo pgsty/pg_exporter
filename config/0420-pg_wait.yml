@@ -5,7 +5,8 @@ pg_wait:
   name: pg_wait
   desc: PostgreSQL backend client count group by wait event type since 9.6
   query: |
-    SELECT coalesce(datname, '_system') AS datname, coalesce(wait_event_type, 'Running') AS event, count(*) AS count FROM pg_stat_activity GROUP BY 1, 2;
+    SELECT coalesce(datname, '_system') AS datname, coalesce(wait_event_type, 'Running') AS event, count(*) AS count
+    FROM pg_stat_activity WHERE pid <> pg_backend_pid() GROUP BY 1, 2;
   ttl: 10
   min_version: 90600
   tags: [ cluster ]

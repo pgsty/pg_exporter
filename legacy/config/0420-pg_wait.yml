@@ -5,7 +5,8 @@ pg_wait_96:
   name: pg_wait
   desc: PostgreSQL backend client count group by wait event type (9.6)
   query: |
-    SELECT coalesce(datname, '_system') AS datname, coalesce(wait_event_type, 'Running') AS event, count(*) AS count FROM pg_stat_activity GROUP BY 1, 2;
+    SELECT coalesce(datname, '_system') AS datname, coalesce(wait_event_type, 'Running') AS event, count(*) AS count
+    FROM pg_stat_activity WHERE pid <> pg_backend_pid() GROUP BY 1, 2;
   ttl: 10
   min_version: 90600
   tags: [ cluster ]
@@ -14,14 +15,30 @@ pg_wait_96:
     - event:   { usage: LABEL ,description: "Wait event type" }
     - count:   { usage: GAUGE ,description: "Count of WaitEvent on target database" }
 
+pg_wait_92:
+  name: pg_wait
+  desc: PostgreSQL backend client count group by waiting flag (9.2-9.5)
+  query: |
+    SELECT coalesce(datname, '_system') AS datname, CASE WHEN waiting THEN 'Waiting' ELSE 'Running' END AS event, count(*) AS count
+    FROM pg_stat_activity WHERE pid <> pg_backend_pid() GROUP BY 1, 2;
+  ttl: 10
+  min_version: 90200
+  max_version: 90600
+  tags: [ cluster ]
+  metrics:
+    - datname: { usage: LABEL ,description: "Name of the database, _system for global process" }
+    - event:   { usage: LABEL ,description: "Waiting flag, Waiting or Running" }
+    - count:   { usage: GAUGE ,description: "Backend count group by waiting flag" }
+
 pg_wait_91:
   name: pg_wait
-  desc: PostgreSQL backend client count group by waiting flag (9.1-9.5)
+  desc: PostgreSQL backend client count group by waiting flag (9.1)
   query: |
-    SELECT coalesce(datname, '_system') AS datname, CASE WHEN waiting THEN 'Waiting' ELSE 'Running' END AS event, count(*) AS count FROM pg_stat_activity GROUP BY 1, 2;
+    SELECT coalesce(datname, '_system') AS datname, CASE WHEN waiting THEN 'Waiting' ELSE 'Running' END AS event, count(*) AS count
+    FROM pg_stat_activity WHERE procpid <> pg_backend_pid() GROUP BY 1, 2;
   ttl: 10
   min_version: 90100
-  max_version: 90600
+  max_version: 90200
   tags: [ cluster ]
   metrics:
     - datname: { usage: LABEL ,description: "Name of the database, _system for global process" }

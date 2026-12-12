@@ -18,7 +18,7 @@ pg_meta_96:
       (SELECT setting FROM pg_settings WHERE name = 'server_version_num') AS ver_num,
       version()                                                   AS ver_str,
       (SELECT setting FROM pg_settings WHERE name = 'shared_preload_libraries') AS extensions,
-      coalesce((SELECT setting FROM pg_settings WHERE name = 'primary_conninfo'), 'N/A') AS primary_conninfo,
+      'N/A'                                                       AS primary_conninfo,
       1                                                           AS info;
   ttl: 10
   min_version: 90600
@@ -36,7 +36,7 @@ pg_meta_96:
     - ver_num:           { usage: LABEL ,description: "server version number in machine-readable format" }
     - ver_str:           { usage: LABEL ,description: "complete version string" }
     - extensions:        { usage: LABEL ,description: "server installed preload libraries" }
-    - primary_conninfo:  { usage: LABEL ,description: "connection string to upstream (do not set password here)" }
+    - primary_conninfo:  { usage: LABEL ,description: "Compatibility label, always N/A" }
     - info:              { usage: GAUGE ,description: "constant 1" }
 
 pg_meta_91:
@@ -56,7 +56,7 @@ pg_meta_91:
       (SELECT setting FROM pg_settings WHERE name = 'server_version_num') AS ver_num,
       version()                                                  AS ver_str,
       (SELECT setting FROM pg_settings WHERE name = 'shared_preload_libraries') AS extensions,
-      coalesce((SELECT setting FROM pg_settings WHERE name = 'primary_conninfo'), 'N/A') AS primary_conninfo,
+      'N/A'                                                       AS primary_conninfo,
       1                                                          AS info;
   ttl: 10
   min_version: 90100
@@ -75,7 +75,7 @@ pg_meta_91:
     - ver_num:           { usage: LABEL ,description: "server version number in machine-readable format" }
     - ver_str:           { usage: LABEL ,description: "complete version string" }
     - extensions:        { usage: LABEL ,description: "server installed preload libraries" }
-    - primary_conninfo:  { usage: LABEL ,description: "connection string to upstream (do not set password here)" }
+    - primary_conninfo:  { usage: LABEL ,description: "Compatibility label, always N/A" }
     - info:              { usage: GAUGE ,description: "constant 1" }
 
 

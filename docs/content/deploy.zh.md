@@ -69,6 +69,27 @@ GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 
 在 PostgreSQL 10–13 上，内置订阅采集器还要求在 exporter 主连接数据库中授予 `pg_catalog.pg_subscription` 的 `SELECT (oid)` 权限。PG14+ 的默认权限已满足要求。授予各监控库的 `CONNECT` 权限，并按同一实例上使用该账号的所有 exporter 设置角色连接上限。[数据库权限](/zh/security/#use-a-dedicated-database-role)
 
+### 避免监控 SQL 占满 Top 128 {#monitoring-sql}
+
+`pg_query` 在整个实例中按调用次数排序。自动发现的每个数据库都会执行采集 SQL，这些语句可能挤掉业务查询。若需要保留监控开销统计，沿用原设置。若 exporter 有**专用登录账号**，管理员可以只关闭该账号新会话的语句记录。该账号仍能读取[已有的查询统计](/zh/compatibility/#pg-stat-statements)。
+
+先确认实际登录账号及其原有设置。以下示例使用 `monitor`。不要修改共享业务账号、权限组 `pg_monitor` 或全局设置。
+
+```sql
+ALTER ROLE monitor SET pg_stat_statements.track = 'none';
+```
+
+重建 exporter 的数据库连接，例如重启进程。通过连接池时也要更新实际的 PostgreSQL 后端连接。用相同账号新登录目标库后执行 `SHOW pg_stat_statements.track`，应返回 `none`。仅执行 `SET ROLE` 不会加载登录默认值。[角色设置](https://www.postgresql.org/docs/18/sql-alterrole.html)
+
+在数轮抓取前后比较监控账号的累计调用次数。PG9.4+ 可用下列 SQL。原有条目仍可能位居前列，观察调用数是否停止增长，并确认业务查询仍在更新。无需重置实例统计。
+
+```sql
+SELECT coalesce(sum(calls), 0) FROM pg_stat_statements(false)
+WHERE userid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'monitor');
+```
+
+撤销时，若原先没有角色级设置，执行 `ALTER ROLE monitor RESET pg_stat_statements.track`。否则恢复原值。再次重连后验证。[排查查询指标缺失](/zh/troubleshooting/#pg-query)
+
 ### 使用 .pgpass 管理密码 {#manage-passwords-with-pgpass}
 
 把密码从 URL 中拿掉，交给 libpq 的 `.pgpass` 机制：

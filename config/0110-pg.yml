@@ -39,7 +39,7 @@ pg_primary_only:
     - reload_time:          { usage: GAUGE   ,description: "time when configuration was last reloaded" }
     - conf_reload_time:     { usage: GAUGE   ,description: "seconds since last configuration reload" }
     - last_replay_time:     { usage: GAUGE   ,description: "time when last transaction been replayed" }
-    - lag:                  { usage: GAUGE   ,description: "replica only, replication lag in seconds" }
+    - lag:                  { usage: GAUGE   ,description: "local replay lag estimate in seconds, 0 on primary, NaN if streaming cannot be confirmed" }
     - is_in_recovery:       { usage: GAUGE   ,description: "1 if in recovery mode" }
     - is_wal_replay_paused: { usage: GAUGE   ,description: "1 if wal play is paused" }
 
@@ -51,19 +51,25 @@ pg_replica_only:
       extract(EPOCH FROM CURRENT_TIMESTAMP)                  AS timestamp,
       extract(EPOCH FROM now() - pg_postmaster_start_time()) AS uptime,
       extract(EPOCH FROM pg_postmaster_start_time())         AS boot_time,
-      pg_last_wal_replay_lsn() - '0/0'                       AS lsn,
+      wal.replayed - '0/0'                                   AS lsn,
       NULL::BIGINT                                           AS insert_lsn,
       NULL::BIGINT                                           AS write_lsn,
       NULL::BIGINT                                           AS flush_lsn,
-      pg_last_wal_receive_lsn() - '0/0'                      AS receive_lsn,
-      pg_last_wal_replay_lsn() - '0/0'                       AS replay_lsn,
+      wal.received - '0/0'                                   AS receive_lsn,
+      wal.replayed - '0/0'                                   AS replay_lsn,
       extract(EPOCH FROM pg_conf_load_time())                AS reload_time,
       extract(EPOCH FROM now() - pg_conf_load_time())        AS conf_reload_time,
-      extract(EPOCH FROM pg_last_xact_replay_timestamp())    AS last_replay_time,
-      CASE WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0
-          ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END AS lag,
+      extract(EPOCH FROM wal.replayed_at)                    AS last_replay_time,
+      CASE
+        WHEN NOT pg_catalog.has_column_privilege('pg_catalog.pg_stat_wal_receiver', 'status', 'SELECT') THEN NULL
+        WHEN (pg_catalog.pg_stat_get_wal_receiver()).status IS DISTINCT FROM 'streaming' THEN NULL
+        WHEN wal.received = wal.replayed THEN 0
+        ELSE EXTRACT(EPOCH FROM now() - wal.replayed_at)
+      END AS lag,
       pg_is_in_recovery() AS is_in_recovery,
-      pg_is_wal_replay_paused() AS is_wal_replay_paused;
+      pg_is_wal_replay_paused() AS is_wal_replay_paused
+    FROM (SELECT pg_last_wal_receive_lsn() AS received, pg_last_wal_replay_lsn() AS replayed,
+                 pg_last_xact_replay_timestamp() AS replayed_at) AS wal;
 
   tags: [ cluster, replica ]
   ttl: 1
@@ -83,7 +89,7 @@ pg_replica_only:
     - reload_time:          { usage: GAUGE   ,description: "time when configuration was last reloaded" }
     - conf_reload_time:     { usage: GAUGE   ,description: "seconds since last configuration reload" }
     - last_replay_time:     { usage: GAUGE   ,description: "time when last transaction been replayed" }
-    - lag:                  { usage: GAUGE   ,description: "replica only, replication lag in seconds" }
+    - lag:                  { usage: GAUGE   ,description: "local replay lag estimate in seconds, 0 on primary, NaN if streaming cannot be confirmed" }
     - is_in_recovery:       { usage: GAUGE   ,description: "1 if in recovery mode" }
     - is_wal_replay_paused: { usage: GAUGE   ,description: "1 if wal play is paused" }
 

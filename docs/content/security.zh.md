@@ -156,6 +156,8 @@ scrape_configs:
 
 在 PG13+ 上，默认指标 `pg_meta_info` 会将 `primary_conninfo` 的值作为标签导出。请将复制密码放在 PostgreSQL 操作系统账号可读的密码文件中。若要从指标中移除上游连接设置，可将实际使用的 `pg_meta` 分支中的 `primary_conninfo` 列设为 `usage: DISCARD` 后重载 YAML。这会改变该指标的标签集。[该版本的采集器定义](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 
+**开发版（v1.7.2 之后）** 新版 YAML 保留标签键并使用常量 `N/A`，不读取上游连接串。沿用旧配置时，仅替换二进制无法隐藏该值。可在当前分支中把相应的查询列改成 `'N/A' AS primary_conninfo` 并重载。原标签值不同的目标会产生新时序，历史样本仍保留旧值。若曾导出密码，请轮换相关凭据。
+
 部署前也要审查自定义标签。数据库名、客户标识、租户名和 SQL 指纹都可能随 Prometheus 标签进入远端存储、告警和仪表盘。
 
 ## 验证访问 {#verify-access}

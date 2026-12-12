@@ -69,6 +69,27 @@ GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 
 On PostgreSQL 10–13, also grant `SELECT (oid)` on `pg_catalog.pg_subscription` in the exporter’s main database for the bundled subscription collector. PostgreSQL 14+ grants the required access by default. Grant `CONNECT` on each monitored database. Size the role’s connection limit for every exporter using it on the same instance. [Database permissions](/security/#use-a-dedicated-database-role)
 
+### Keep monitoring SQL out of the top 128 {#monitoring-sql}
+
+`pg_query` ranks statements by call count across the instance. Each discovered database runs monitoring queries that can crowd out application queries. Keep tracking enabled if you need to measure that overhead. For a **dedicated exporter login**, an administrator can instead disable tracking for new sessions of that role. The login can still read [existing query statistics](/compatibility/#pg-stat-statements).
+
+Check the actual PostgreSQL login and record any previous role setting. The example uses `monitor`. Leave shared application logins, the `pg_monitor` group and the global setting alone.
+
+```sql
+ALTER ROLE monitor SET pg_stat_statements.track = 'none';
+```
+
+Reconnect the exporter, for example by restarting the process. If using a pooler, recycle the actual PostgreSQL server connections too. Log in to the target database again with the same account and check that `SHOW pg_stat_statements.track` returns `none`. Running `SET ROLE` alone does not apply login defaults. [Role settings](https://www.postgresql.org/docs/18/sql-alterrole.html)
+
+Compare cumulative calls for that login before and after several scrapes. On PG9.4+ use the query below. Old entries may still rank highly. Verify that their calls stop increasing while application counts continue to grow. There is no need to reset instance statistics.
+
+```sql
+SELECT coalesce(sum(calls), 0) FROM pg_stat_statements(false)
+WHERE userid = (SELECT oid FROM pg_catalog.pg_roles WHERE rolname = 'monitor');
+```
+
+To undo the change, run `ALTER ROLE monitor RESET pg_stat_statements.track` if there was no previous role setting. Otherwise restore the previous value. Reconnect and verify again. [Troubleshoot missing query metrics](/troubleshooting/#pg-query)
+
 ### Manage Passwords with .pgpass {#manage-passwords-with-pgpass}
 
 Take the password out of the URL and let libpq's `.pgpass` provide it:

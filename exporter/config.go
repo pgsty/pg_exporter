@@ -229,10 +229,11 @@ func FinalizeQueries(queries map[string]*Query, source string) error {
 		}
 		q.Path = source
 		// Default timeout is 100ms; negative timeout disables the per-query deadline.
-		if q.Timeout == 0 {
+		if q.Timeout == 0 && !q.timeoutDisabled {
 			q.Timeout = 0.1
 		}
 		if q.Timeout < 0 {
+			q.timeoutDisabled = true
 			q.Timeout = 0
 		}
 	}

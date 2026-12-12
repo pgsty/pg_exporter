@@ -90,6 +90,33 @@ func TestQueryHelpersAndRender(t *testing.T) {
 	}
 }
 
+func TestExplainPreservesQueryDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		timeout string
+		want    time.Duration
+	}{
+		{"-1", 0},
+		{"0", 100 * time.Millisecond},
+		{"0.25", 250 * time.Millisecond},
+	} {
+		q, err := ParseQuery("sample:\n  query: SELECT 1 AS n\n  timeout: " + tc.timeout + "\n  metrics: [{n: {usage: GAUGE}}]")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// ParseQuery already finalized q. Updating the source must preserve the deadline.
+		if err := FinalizeQueries(map[string]*Query{q.Branch: q}, "plan.yml"); err != nil {
+			t.Fatal(err)
+		}
+		again, err := ParseQuery(q.Explain())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q.TimeoutDuration() != tc.want || again.TimeoutDuration() != tc.want {
+			t.Errorf("timeout %s: finalized=%v reloaded=%v, want %v", tc.timeout, q.TimeoutDuration(), again.TimeoutDuration(), tc.want)
+		}
+	}
+}
+
 func TestColumnParseNumbersRejectsNonFinite(t *testing.T) {
 	for _, bad := range []string{"NaN", "+Inf", "-Inf", "Inf"} {
 		if err := (&Column{Name: "v", Usage: GAUGE, Scale: bad}).parseNumbers(); err == nil {

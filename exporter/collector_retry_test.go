@@ -148,7 +148,7 @@ func TestFailureRetryCacheBoundaries(t *testing.T) {
 		}
 		c.TTL = 300
 		for range 3 {
-			if out := pass(true); out.cacheHit || out.err == nil {
+			if out := pass(true); out.cacheHit || out.cacheTTL != 0 || out.err == nil {
 				t.Fatal(out)
 			}
 		}

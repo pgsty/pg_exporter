@@ -50,6 +50,14 @@ Check [**https://demo.pigsty.io**](https://demo.pigsty.io/ui/) for live demo, wh
 
 > Legacy support for PostgreSQL 9.1–9.6 is maintained separately in [`legacy/`](legacy/) (historical support, not bundled in release packages).
 
+### Unreleased changes on main
+
+Health and role endpoints return `503 unknown` when the last published observation reaches two seconds plus the probe timeout (2.1 seconds by default). A success that arrives at or after the probe deadline cannot refresh the role. [Health snapshot design](docs/content/blog/design/target-state-contracts.md#probe-expiry)
+
+Reload the updated collector YAML to stop exporting upstream connection details, report sequence positions as gauges and exclude the current backend from wait counts. A binary upgrade alone leaves existing SQL unchanged. [Collector changes](docs/content/blog/design/collector-results.md)
+
+The updated YAML reports `pg_lag` as `NaN` on a standby that cannot confirm WAL streaming. Check for a missing or unhealthy receiver separately from lag thresholds. [Standby lag and privileges](docs/content/collectors.md#replica-lag)
+
 ### v1.7.2
 
 Rebuilt with **Go 1.27.5**. The indirect dependencies `golang.org/x/crypto` and `golang.org/x/net` were updated to v0.60.0 and v0.64.0. Existing v1.7.1 deployments can keep their collector and scrape configurations. [v1.7.2 release notes](https://exp.pgsty.com/release/v1.7.2/)
@@ -302,7 +310,7 @@ Current `pg_exporter` ships 58 collector definition files in [`config/`](config/
 |-------------------------------------------------------------------|---------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
 | [0000-doc.yml](config/0000-doc.yml)                               | config reference                      | YAML schema and collector authoring guide; not an installed collector                                                           |
 | [0110-pg.yml](config/0110-pg.yml)                                 | `pg`                                  | PostgreSQL basic information, with primary and replica branches                                                                 |
-| [0120-pg_meta.yml](config/0120-pg_meta.yml)                       | `pg_meta`                             | PostgreSQL cluster metadata; PG13+ includes `primary_conninfo`                                                                  |
+| [0120-pg_meta.yml](config/0120-pg_meta.yml)                       | `pg_meta`                             | PostgreSQL cluster metadata, with a constant `N/A` placeholder for `primary_conninfo`                                           |
 | [0130-pg_setting.yml](config/0130-pg_setting.yml)                 | `pg_setting`                          | Shared PostgreSQL settings and capacity limits                                                                                  |
 | [0210-pg_repl.yml](config/0210-pg_repl.yml)                       | `pg_repl`                             | Replication sender statistics                                                                                                   |
 | [0220-pg_sync_standby.yml](config/0220-pg_sync_standby.yml)       | `pg_sync_standby`                     | Synchronous standby status                                                                                                      |
@@ -325,13 +333,13 @@ Current `pg_exporter` ships 58 collector definition files in [`config/`](config/
 | [0390-pg_shmem.yml](config/0390-pg_shmem.yml)                     | `pg_shmem`                            | Shared memory allocation metrics; disabled by default and requires `schema:monitor`                                             |
 | [0400-pg_wal.yml](config/0400-pg_wal.yml)                         | `pg_wal`                              | WAL statistics for PG14+; PG19 branch adds full-page-image byte metrics                                                         |
 | [0410-pg_activity.yml](config/0410-pg_activity.yml)               | `pg_activity`                         | Backend activity counts by database and state                                                                                   |
-| [0420-pg_wait.yml](config/0420-pg_wait.yml)                       | `pg_wait`                             | Backend wait counts by wait-event type                                                                                          |
+| [0420-pg_wait.yml](config/0420-pg_wait.yml)                       | `pg_wait`                             | Backend wait counts by wait-event type, excluding the current collector session                                                 |
 | [0430-pg_backend.yml](config/0430-pg_backend.yml)                 | `pg_backend`                          | Backend process counts grouped by `backend_type`                                                                                |
-| [0440-pg_xact.yml](config/0440-pg_xact.yml)                       | `pg_xact`                             | Transaction snapshot boundaries and active transaction count                                                                    |
+| [0440-pg_xact.yml](config/0440-pg_xact.yml)                       | `pg_xact`                             | Transaction snapshot boundaries and the number of in-progress XIDs listed in the snapshot                                       |
 | [0450-pg_xact_age.yml](config/0450-pg_xact_age.yml)               | `pg_xact_age`                         | PG10+ cluster-wide open-transaction and idle-in-transaction age snapshot histograms per database                                |
 | [0460-pg_lock.yml](config/0460-pg_lock.yml)                       | `pg_lock`                             | Lock distribution by database and mode                                                                                          |
 | [0470-pg_lock_stat.yml](config/0470-pg_lock_stat.yml)             | `pg_lock_stat`                        | PG19 cluster-wide lock waits, wait time, and fast-path overflow counts by lock type                                             |
-| [0480-pg_query.yml](config/0480-pg_query.yml)                     | `pg_query`                            | Query metrics from `pg_stat_statements`; requires `extension:pg_stat_statements`                                                |
+| [0480-pg_query.yml](config/0480-pg_query.yml)                     | `pg_query`                            | Top queries from `pg_stat_statements` in the main database. [Extension compatibility](docs/content/compatibility.md#pg-stat-statements) |
 | [0510-pg_vacuuming.yml](config/0510-pg_vacuuming.yml)             | `pg_vacuuming`                        | Primary-only VACUUM progress; PG18+ branch includes `delay_time`                                                                |
 | [0520-pg_indexing.yml](config/0520-pg_indexing.yml)               | `pg_indexing`                         | Primary-only `CREATE INDEX` progress                                                                                            |
 | [0530-pg_clustering.yml](config/0530-pg_clustering.yml)           | `pg_clustering`                       | Primary-only `CLUSTER` / `VACUUM FULL` progress                                                                                 |
@@ -344,7 +352,7 @@ Current `pg_exporter` ships 58 collector definition files in [`config/`](config/
 | [0700-pg_table.yml](config/0700-pg_table.yml)                     | `pg_table`                            | Per-table statistics; PG18+ branch includes vacuum/analyze time and new-page update counters                                    |
 | [0710-pg_index.yml](config/0710-pg_index.yml)                     | `pg_index`                            | Per-index statistics                                                                                                            |
 | [0720-pg_func.yml](config/0720-pg_func.yml)                       | `pg_func`                             | Function execution statistics                                                                                                   |
-| [0730-pg_seq.yml](config/0730-pg_seq.yml)                         | `pg_seq`                              | Sequence metrics                                                                                                                |
+| [0730-pg_seq.yml](config/0730-pg_seq.yml)                         | `pg_seq`                              | Sequence position (Gauge) and block I/O counters                                                                                |
 | [0740-pg_relkind.yml](config/0740-pg_relkind.yml)                 | `pg_relkind`                          | Relation counts by relation kind                                                                                                |
 | [0750-pg_defpart.yml](config/0750-pg_defpart.yml)                 | `pg_defpart`                          | Default partition tuple counts                                                                                                  |
 | [0810-pg_table_size.yml](config/0810-pg_table_size.yml)           | `pg_table_size`                       | Per-table size metrics; can be slow on large schemas                                                                            |

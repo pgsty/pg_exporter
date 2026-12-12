@@ -34,18 +34,32 @@ func (s healthState) String() string {
 
 type healthProbeFunc func(context.Context) (up, recovery, starting bool, err error)
 
+const healthProbeInterval = time.Second
+
+type healthSnapshot struct {
+	state      healthState
+	observedAt time.Time
+}
+
 // healthMonitor owns the lock-free HTTP health snapshot and the decoupled 1s
 // background probe loop. Its zero value represents healthStatusUnknown.
 type healthMonitor struct {
-	status  atomic.Int32
-	probeMu sync.Mutex
-	loopMu  sync.Mutex
-	cancel  context.CancelFunc
-	doneCh  chan struct{}
+	snapshot     atomic.Pointer[healthSnapshot]
+	probeTimeout time.Duration // fixed before the initial observation
+	probeMu      sync.Mutex
+	loopMu       sync.Mutex
+	cancel       context.CancelFunc
+	doneCh       chan struct{}
 }
 
 func (h *healthMonitor) state() healthState {
-	return healthState(h.status.Load())
+	s := h.snapshot.Load()
+	// Allow the next tick, its probe budget and one missed tick. A blocked
+	// driver may not return promptly when its context expires.
+	if s == nil || time.Since(s.observedAt) >= 2*healthProbeInterval+h.probeTimeout {
+		return healthStatusUnknown
+	}
+	return s.state
 }
 
 func (h *healthMonitor) up() bool {
@@ -62,7 +76,7 @@ func (h *healthMonitor) text() string {
 }
 
 func (h *healthMonitor) reset() {
-	h.status.Store(int32(healthStatusUnknown))
+	h.snapshot.Store(nil)
 }
 
 func (h *healthMonitor) set(up, recovery, starting bool) {
@@ -75,7 +89,7 @@ func (h *healthMonitor) set(up, recovery, starting bool) {
 			state = healthStatusReplica
 		}
 	}
-	h.status.Store(int32(state))
+	h.snapshot.Store(&healthSnapshot{state: state, observedAt: time.Now()})
 }
 
 func (h *healthMonitor) probe(ctx context.Context, probeFn healthProbeFunc) error {
@@ -84,9 +98,14 @@ func (h *healthMonitor) probe(ctx context.Context, probeFn healthProbeFunc) erro
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	started := time.Now()
 	up, recovery, starting, err := probeFn(ctx)
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// A late success can contain a role sampled before a promotion.
+	if up && h.probeTimeout > 0 && time.Since(started) >= h.probeTimeout {
+		return context.DeadlineExceeded
 	}
 	h.set(up, recovery, starting)
 	return err
@@ -105,7 +124,7 @@ func (h *healthMonitor) start(probeFn healthProbeFunc) {
 
 	go func() {
 		defer close(doneCh)
-		ticker := time.NewTicker(time.Second)
+		ticker := time.NewTicker(healthProbeInterval)
 		defer ticker.Stop()
 
 		// Decoupled 1s probe loop: HTTP health checks stay lock-free and never

@@ -129,11 +129,12 @@ type Query struct {
 	Metrics []map[string]*Column `yaml:"metrics"`
 
 	// Derived metadata populated during config parsing.
-	Path        string             `yaml:"-"`
-	Columns     map[string]*Column `yaml:"-"`
-	ColumnNames []string           `yaml:"-"`
-	LabelNames  []string           `yaml:"-"`
-	MetricNames []string           `yaml:"-"`
+	Path            string             `yaml:"-"`
+	Columns         map[string]*Column `yaml:"-"`
+	ColumnNames     []string           `yaml:"-"`
+	LabelNames      []string           `yaml:"-"`
+	MetricNames     []string           `yaml:"-"`
+	timeoutDisabled bool               // distinguishes a normalized negative timeout from an unset raw value
 }
 
 // PredicateQuery returns a 1-row, 1-column boolean deciding whether to run the main query.
@@ -170,7 +171,12 @@ var queryTemplate = texttmpl.Must(texttmpl.New("Query").Parse(`##
 
 // MarshalYAML serializes the query definition back to YAML.
 func (q *Query) MarshalYAML() string {
-	buf, err := yaml.Marshal(map[string]Query{q.Branch: *q})
+	definition := *q
+	// Runtime zero disables the deadline. YAML zero selects the default.
+	if definition.Timeout == 0 && q.timeoutDisabled {
+		definition.Timeout = -1
+	}
+	buf, err := yaml.Marshal(map[string]Query{q.Branch: definition})
 	if err != nil {
 		msg := fmt.Sprintf("fail to marshall query yaml: %s", err.Error())
 		logErrorf("%s", msg)

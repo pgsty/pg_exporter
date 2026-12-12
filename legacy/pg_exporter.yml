@@ -100,13 +100,64 @@ pg_primary_only:
     - reload_time:          { usage: GAUGE   ,description: "time when configuration was last reloaded" }
     - conf_reload_time:     { usage: GAUGE   ,description: "seconds since last configuration reload" }
     - last_replay_time:     { usage: GAUGE   ,description: "time when last transaction been replayed" }
-    - lag:                  { usage: GAUGE   ,description: "replica only, replication lag in seconds" }
+    - lag:                  { usage: GAUGE   ,description: "local replay lag estimate in seconds, 0 on primary, NaN if streaming cannot be confirmed" }
+    - is_in_recovery:       { usage: GAUGE   ,description: "1 if in recovery mode" }
+    - is_wal_replay_paused: { usage: GAUGE   ,description: "1 if wal play is paused" }
+
+pg_replica_96:
+  name: pg
+  desc: PostgreSQL basic information (on replica, 9.6)
+  query: |-
+    SELECT
+      extract(EPOCH FROM CURRENT_TIMESTAMP)                  AS timestamp,
+      extract(EPOCH FROM now() - pg_postmaster_start_time()) AS uptime,
+      extract(EPOCH FROM pg_postmaster_start_time())         AS boot_time,
+      wal.replayed - '0/0'                                   AS lsn,
+      NULL::BIGINT                                           AS insert_lsn,
+      NULL::BIGINT                                           AS write_lsn,
+      NULL::BIGINT                                           AS flush_lsn,
+      wal.received - '0/0'                                   AS receive_lsn,
+      wal.replayed - '0/0'                                   AS replay_lsn,
+      extract(EPOCH FROM pg_conf_load_time())                AS reload_time,
+      extract(EPOCH FROM now() - pg_conf_load_time())        AS conf_reload_time,
+      extract(EPOCH FROM wal.replayed_at)                    AS last_replay_time,
+      CASE
+        WHEN NOT pg_catalog.has_column_privilege('pg_catalog.pg_stat_wal_receiver', 'status', 'SELECT') THEN NULL
+        WHEN (pg_catalog.pg_stat_get_wal_receiver()).status IS DISTINCT FROM 'streaming' THEN NULL
+        WHEN wal.received = wal.replayed THEN 0
+        ELSE EXTRACT(EPOCH FROM now() - wal.replayed_at)
+      END AS lag,
+      pg_is_in_recovery() AS is_in_recovery,
+      pg_is_xlog_replay_paused() AS is_wal_replay_paused
+    FROM (SELECT pg_last_xlog_receive_location() AS received, pg_last_xlog_replay_location() AS replayed,
+                 pg_last_xact_replay_timestamp() AS replayed_at) AS wal;
+
+  tags: [ cluster, replica ]
+  ttl: 1
+  min_version: 90600
+  max_version: 100000
+  fatal: true
+  skip: false
+  metrics:
+    - timestamp:            { usage: GAUGE   ,description: "current database timestamp in unix epoch" }
+    - uptime:               { usage: GAUGE   ,description: "seconds since postmaster start" }
+    - boot_time:            { usage: GAUGE   ,description: "postmaster boot timestamp in unix epoch" }
+    - lsn:                  { usage: COUNTER ,description: "log sequence number, current write location" }
+    - insert_lsn:           { usage: COUNTER ,description: "primary only, location of current wal inserting" }
+    - write_lsn:            { usage: COUNTER ,description: "primary only, location of current wal writing" }
+    - flush_lsn:            { usage: COUNTER ,description: "primary only, location of current wal syncing" }
+    - receive_lsn:          { usage: COUNTER ,description: "replica only, location of wal synced to disk" }
+    - replay_lsn:           { usage: COUNTER ,description: "replica only, location of wal applied" }
+    - reload_time:          { usage: GAUGE   ,description: "time when configuration was last reloaded" }
+    - conf_reload_time:     { usage: GAUGE   ,description: "seconds since last configuration reload" }
+    - last_replay_time:     { usage: GAUGE   ,description: "time when last transaction been replayed" }
+    - lag:                  { usage: GAUGE   ,description: "local replay lag estimate in seconds, 0 on primary, NaN if streaming cannot be confirmed" }
     - is_in_recovery:       { usage: GAUGE   ,description: "1 if in recovery mode" }
     - is_wal_replay_paused: { usage: GAUGE   ,description: "1 if wal play is paused" }
 
 pg_replica_only:
   name: pg
-  desc: PostgreSQL basic information (on replica, 9.1+)
+  desc: PostgreSQL basic information (on replica, 9.1-9.5, no receiver statistics)
   query: |-
     SELECT 
       extract(EPOCH FROM CURRENT_TIMESTAMP)                  AS timestamp,
@@ -124,8 +175,7 @@ pg_replica_only:
       extract(EPOCH FROM pg_conf_load_time())                AS reload_time,
       extract(EPOCH FROM now() - pg_conf_load_time())        AS conf_reload_time,
       extract(EPOCH FROM pg_last_xact_replay_timestamp())    AS last_replay_time,
-      CASE WHEN pg_last_xlog_receive_location() = pg_last_xlog_replay_location() THEN 0
-          ELSE EXTRACT(EPOCH FROM now() - pg_last_xact_replay_timestamp()) END AS lag,
+      NULL::FLOAT                                            AS lag,
       pg_is_in_recovery() AS is_in_recovery,
       CASE WHEN current_setting('server_version_num')::int >= 90400 OR current_setting('is_superuser')::boolean
            THEN pg_is_xlog_replay_paused() END AS is_wal_replay_paused;
@@ -133,7 +183,7 @@ pg_replica_only:
   tags: [ cluster, replica ]
   ttl: 1
   min_version: 90100
-  max_version: 100000
+  max_version: 90600
   fatal: true
   skip: false
   metrics:
@@ -149,7 +199,7 @@ pg_replica_only:
     - reload_time:          { usage: GAUGE   ,description: "time when configuration was last reloaded" }
     - conf_reload_time:     { usage: GAUGE   ,description: "seconds since last configuration reload" }
     - last_replay_time:     { usage: GAUGE   ,description: "time when last transaction been replayed" }
-    - lag:                  { usage: GAUGE   ,description: "replica only, replication lag in seconds" }
+    - lag:                  { usage: GAUGE   ,description: "local replay lag estimate in seconds, 0 on primary, NaN if streaming cannot be confirmed" }
     - is_in_recovery:       { usage: GAUGE   ,description: "1 if in recovery mode" }
     - is_wal_replay_paused: { usage: GAUGE   ,description: "1 if wal play is paused" }
 
@@ -174,7 +224,7 @@ pg_meta_96:
       (SELECT setting FROM pg_settings WHERE name = 'server_version_num') AS ver_num,
       version()                                                   AS ver_str,
       (SELECT setting FROM pg_settings WHERE name = 'shared_preload_libraries') AS extensions,
-      coalesce((SELECT setting FROM pg_settings WHERE name = 'primary_conninfo'), 'N/A') AS primary_conninfo,
+      'N/A'                                                       AS primary_conninfo,
       1                                                           AS info;
   ttl: 10
   min_version: 90600
@@ -192,7 +242,7 @@ pg_meta_96:
     - ver_num:           { usage: LABEL ,description: "server version number in machine-readable format" }
     - ver_str:           { usage: LABEL ,description: "complete version string" }
     - extensions:        { usage: LABEL ,description: "server installed preload libraries" }
-    - primary_conninfo:  { usage: LABEL ,description: "connection string to upstream (do not set password here)" }
+    - primary_conninfo:  { usage: LABEL ,description: "Compatibility label, always N/A" }
     - info:              { usage: GAUGE ,description: "constant 1" }
 
 pg_meta_91:
@@ -212,7 +262,7 @@ pg_meta_91:
       (SELECT setting FROM pg_settings WHERE name = 'server_version_num') AS ver_num,
       version()                                                  AS ver_str,
       (SELECT setting FROM pg_settings WHERE name = 'shared_preload_libraries') AS extensions,
-      coalesce((SELECT setting FROM pg_settings WHERE name = 'primary_conninfo'), 'N/A') AS primary_conninfo,
+      'N/A'                                                       AS primary_conninfo,
       1                                                          AS info;
   ttl: 10
   min_version: 90100
@@ -231,7 +281,7 @@ pg_meta_91:
     - ver_num:           { usage: LABEL ,description: "server version number in machine-readable format" }
     - ver_str:           { usage: LABEL ,description: "complete version string" }
     - extensions:        { usage: LABEL ,description: "server installed preload libraries" }
-    - primary_conninfo:  { usage: LABEL ,description: "connection string to upstream (do not set password here)" }
+    - primary_conninfo:  { usage: LABEL ,description: "Compatibility label, always N/A" }
     - info:              { usage: GAUGE ,description: "constant 1" }
 
 
@@ -1046,7 +1096,8 @@ pg_wait_96:
   name: pg_wait
   desc: PostgreSQL backend client count group by wait event type (9.6)
   query: |
-    SELECT coalesce(datname, '_system') AS datname, coalesce(wait_event_type, 'Running') AS event, count(*) AS count FROM pg_stat_activity GROUP BY 1, 2;
+    SELECT coalesce(datname, '_system') AS datname, coalesce(wait_event_type, 'Running') AS event, count(*) AS count
+    FROM pg_stat_activity WHERE pid <> pg_backend_pid() GROUP BY 1, 2;
   ttl: 10
   min_version: 90600
   tags: [ cluster ]
@@ -1055,14 +1106,30 @@ pg_wait_96:
     - event:   { usage: LABEL ,description: "Wait event type" }
     - count:   { usage: GAUGE ,description: "Count of WaitEvent on target database" }
 
+pg_wait_92:
+  name: pg_wait
+  desc: PostgreSQL backend client count group by waiting flag (9.2-9.5)
+  query: |
+    SELECT coalesce(datname, '_system') AS datname, CASE WHEN waiting THEN 'Waiting' ELSE 'Running' END AS event, count(*) AS count
+    FROM pg_stat_activity WHERE pid <> pg_backend_pid() GROUP BY 1, 2;
+  ttl: 10
+  min_version: 90200
+  max_version: 90600
+  tags: [ cluster ]
+  metrics:
+    - datname: { usage: LABEL ,description: "Name of the database, _system for global process" }
+    - event:   { usage: LABEL ,description: "Waiting flag, Waiting or Running" }
+    - count:   { usage: GAUGE ,description: "Backend count group by waiting flag" }
+
 pg_wait_91:
   name: pg_wait
-  desc: PostgreSQL backend client count group by waiting flag (9.1-9.5)
+  desc: PostgreSQL backend client count group by waiting flag (9.1)
   query: |
-    SELECT coalesce(datname, '_system') AS datname, CASE WHEN waiting THEN 'Waiting' ELSE 'Running' END AS event, count(*) AS count FROM pg_stat_activity GROUP BY 1, 2;
+    SELECT coalesce(datname, '_system') AS datname, CASE WHEN waiting THEN 'Waiting' ELSE 'Running' END AS event, count(*) AS count
+    FROM pg_stat_activity WHERE procpid <> pg_backend_pid() GROUP BY 1, 2;
   ttl: 10
   min_version: 90100
-  max_version: 90600
+  max_version: 90200
   tags: [ cluster ]
   metrics:
     - datname: { usage: LABEL ,description: "Name of the database, _system for global process" }
@@ -1089,8 +1156,8 @@ pg_xact:
   tags: [ cluster ]
   metrics:
     - xmin: { usage: COUNTER ,description: "Earliest txid that is still active" }
-    - xmax: { usage: COUNTER ,description: "First as-yet-unassigned txid" }
-    - xnum: { usage: GAUGE   ,description: "Current active transaction count" }
+    - xmax: { usage: COUNTER ,description: "Snapshot upper bound, XIDs at or above it are invisible" }
+    - xnum: { usage: GAUGE   ,description: "Number of in-progress XIDs listed in the current snapshot" }
 
 
 #==============================================================#

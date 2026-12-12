@@ -190,6 +190,14 @@ groups:
 
 按实际目标身份调整选择器与匹配标签，并分别监控 `up` 和 `pg_up` 故障。已知的单个目标也可使用 [`absent_over_time()`](https://prometheus.io/docs/prometheus/latest/querying/functions/#absent_over_time)。仅对整个集群执行 `absent(metric)`，无法发现其他目标仍有数据时的单目标缺失。同理，`pg_recv_state != 0` 无法发现已经消失的接收器行；预期持续流复制的备库还需要单独检查接收器是否存在。
 
+例如，若 `job="pg-stream"` 中的备库都应持续流复制且监控账号能看到接收器状态，可按目标检查。下式同时覆盖状态异常和样本消失。应给接收器缓存刷新与短时重连留出时间，并排除仅从归档恢复的目标。
+
+```promql
+((pg_up{job="pg-stream"} == 1) and on (job, instance)
+ (pg_in_recovery{job="pg-stream"} == 1))
+unless on (job, instance) (pg_recv_state{job="pg-stream"} == 0)
+```
+
 ## v{{< download-version >}} 发布产物 {#release-artifacts}
 
 | 产物 | 操作系统 | 体系结构 |
@@ -222,3 +230,17 @@ groups:
 - 表/索引膨胀等辅助视图采集器需要相应视图与权限。
 
 先抓取一次 `/metrics`，再通过 [`/explain`](/zh/api/#get-explain) 查看当前采集计划，通过 `/stat` 检查查询结果。每个文件的前置条件参见[内置采集器](/zh/collectors/)。
+
+### 大版本升级后的 pg_stat_statements {#pg-stat-statements}
+
+`pg_query` 在 exporter **主连接数据库**执行一次。`extension:pg_stat_statements` 只检查该库是否已安装扩展。服务器版本决定 SQL 分支，库内扩展定义决定函数能返回哪些列。只在自动发现的子库安装扩展不会启用此采集器。
+
+| PostgreSQL | 采集器 | 对应上游接口 | 关键字段 |
+|---|---|---|---|
+| 9.1–9.3 | legacy `pg_query_91` | 1.0–1.1，读取视图 | `md5(query)`、`total_time` |
+| 9.4–9.6、10–12 | legacy `pg_query_94`、默认 `pg_query_10` | 1.2–1.7，调用 `pg_stat_statements(false)` | `queryid`、`total_time`、`blk_*_time` |
+| 13–16 | `pg_query_13` | 1.8–1.10，同一函数 | `total_exec_time`、`wal_bytes`、`blk_*_time` |
+| 17–19 | `pg_query_17` | 已验证 1.11–1.13，同一函数 | `total_exec_time`、`wal_bytes`、`shared_blk_*_time` |
+{.wide .expand}
+
+各行概括该组服务器自带的接口，不表示每个版本都能安装区间内的全部扩展版本。PG18 的 1.11 可以正常工作，即使默认版本为 1.12。PG18 的 1.10 则缺少共享块计时列。以[实际函数检查](/zh/troubleshooting/#pg-query)为准，避免仅凭版本字符串不一致就判为故障。上游升级脚本给出了[布尔参数与 queryid](https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.1--1.2.sql)、[执行时间与 WAL](https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.7--1.8.sql)和[共享块计时](https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.10--1.11.sql)的变更。

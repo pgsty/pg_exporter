@@ -156,6 +156,8 @@ On Linux, preserve the permissions set by your package. GitHub v1.7.2 packages i
 
 On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 
+**Unreleased changes after v1.7.2.** The updated YAML preserves the label key and selects a constant `N/A` without reading the connection string. An existing configuration keeps exporting its original SQL result after a binary upgrade. To keep the key, replace the expression with `'N/A' AS primary_conninfo` in the active branch and reload. A changed label value creates a new series. Historical samples retain the old value. Rotate any password previously exposed.
+
 Review custom labels before deployment. Database names, customer identifiers, tenant names, and SQL fingerprints can reach remote storage, alerts, and dashboards as Prometheus labels.
 
 ## Verify Access {#verify-access}

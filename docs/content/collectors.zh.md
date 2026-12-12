@@ -17,6 +17,8 @@ PG Exporter v{{< param version >}} 在 [`config/`](https://github.com/pgsty/pg_e
 
 升级 PostgreSQL 或替换采集器配置前，请核对[指标兼容性与迁移对照表](/zh/compatibility/#metric-compatibility)。其中区分 v1.5.0 的标签／状态修正、PG19 的新增指标与语义变化、较早 PostgreSQL 版本已移除的指标，并提供避免告警因时序缺失而静默的检查方法。
 
+**开发版（v1.7.2 之后）** 加载新版 YAML 后，`pg_meta_info` 的 `primary_conninfo` 标签固定为 `N/A`，`pg_seq_last_value` 改为 Gauge，`pg_wait_count` 排除执行采集 SQL 的后端。某个分组没有其他后端时，该组不输出样本。`pg_xact_xnum` 统计快照列出的 XID，没有分配 XID 的只读事务不会计入。新版二进制还会将自动发现的 `pgbouncer` 库按普通 PostgreSQL 子库处理。直接连接同名库仍选择 PgBouncer 管理协议。[采集器变更](/zh/design/collector-results/#observations)
+
 ## 从仪表盘查到原始指标 {#find-a-metric}
 
 Pigsty 的 PGSQL Database 仪表盘用 `pg:db:xact_commit_rate1m` 显示所选数据库每秒提交的事务数。在 Pigsty 指标词典里查这个名字，可以找到记录规则 `rate(pg_db_xact_commit[1m])`。Pigsty 的 `vmalert` 计算这条规则，并将结果写入 VictoriaMetrics。[PGSQL Database 仪表盘](https://pigsty.cc/docs/pgsql/dashboard/database/pgsql-database/) · [记录指标索引](https://pigsty.cc/docs/pgsql/metric/#记录指标索引)
@@ -80,7 +82,7 @@ curl -fsS http://127.0.0.1:9630/metrics |
 | [`0410-pg_activity.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0410-pg_activity.yml) | `pg_activity` | 按数据库与状态统计后端连接 |
 | [`0420-pg_wait.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0420-pg_wait.yml) | `pg_wait` | 按等待事件类型统计后端等待 |
 | [`0430-pg_backend.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0430-pg_backend.yml) | `pg_backend` | 按 `backend_type` 汇总后端进程 |
-| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0440-pg_xact.yml) | `pg_xact` | 事务快照边界与活跃事务数量 |
+| [`0440-pg_xact.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0440-pg_xact.yml) | `pg_xact` | 事务快照边界与快照列出的进行中 XID 数量 |
 | [`0450-pg_xact_age.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0450-pg_xact_age.yml) | `pg_xact_age` | PG10+ 各数据库未结束事务与事务内空闲的年龄快照直方图 |
 | [`0460-pg_lock.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0460-pg_lock.yml) | `pg_lock` | 按数据库与模式统计锁分布 |
 | [`0470-pg_lock_stat.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0470-pg_lock_stat.yml) | `pg_lock_stat` | PG19 全局锁等待与快速路径溢出计数 |
@@ -165,12 +167,22 @@ v1.5.0 配置修正了订阅身份与接收器状态。替换旧采集器配置�
 | connecting（PG19+） | 5 | restarting | 8 |
 | 未知 / NULL | -1 | stopped | 9 |
 
+### 备库延迟 pg_lag {#replica-lag}
+
+**开发版（v1.7.2 之后）** 需更新并重载 `0110-pg.yml` 所在配置。主库仍返回 0。备库只有在 WAL 接收器可见且为 `streaming` 时才估算延迟。接收和回放 LSN 相同为 0，否则取距最近回放事务时间戳的秒数。断流、仅从归档恢复或状态不可见时返回 `NaN`。
+
+在 PG10+ 上，缺少 `pg_read_all_stats` 权限的账号可能看不到接收器状态，即使流复制正常也会得到 `NaN`。内置角色 `pg_monitor` 包含该权限。PG9.1–9.5 备库以及普通监控用户连接的 PG9.6 备库始终返回 `NaN`。无需为此授予超级用户权限。
+
+零只说明本地已回放完当前收到的 WAL。接收器可能尚未察觉网络故障。`pg_lag > 1` 也不会匹配未知值。请对预期持续流复制的目标[单独检查接收器](/zh/compatibility/#missing-metric-alerts)。`pg_up` 和 `/replica` 不判断复制进度。[设计与验证](/zh/design/replication-collector-contracts/#replica-lag)
+
+PG9.6+ 默认允许执行 `pg_catalog.pg_stat_get_wal_receiver()`。若收紧过系统函数权限，请先用监控账号检查 `SELECT has_function_privilege('pg_catalog.pg_stat_get_wal_receiver()', 'EXECUTE')`。若为假，基础查询会失败。可在备库分支用 `NULL::float AS lag` 替换整个 `CASE … END AS lag`，保留其余指标。仅撤销接收器视图读取权限时，基础查询仍能输出未知延迟。
+
 ## 基数与开销 {#cardinality-and-cost}
 
 每对象和每查询采集器是主要的基数来源。在大规模环境中启用前重点检查：
 
 - 每个数据库中，`pg_table` 按 `relpages` 取最多 256 个关系，`pg_index` 按 `idx_tup_read` 取最多 512 个索引，`pg_func` 按总耗时取最多 128 个带模式名的函数名，同一模式的重载函数合并统计。`pg_seq` 最多返回 128 个序列：自 v1.7.0 起，对 `pg_table`、`pg_index` 和 `pg_seq` 统一按升序 OID 消歧（`pg_seq` 同时排除其他会话的临时模式，监控角色缺少序列 `USAGE` 或 `SELECT` 权限时 `pg_seq_last_value` 输出 `NaN` 并保留块读写计数）。
-- `pg_query` 先筛选 `pg_stat_statements` 中 `userid != 10` 且 `calls > 4` 的记录，再按数据库和查询 ID 分组，按调用次数降序取最多 128 组。
+- `pg_query` 先筛选 `pg_stat_statements` 中 `userid != 10` 且 `calls > 4` 的记录，再按数据库和查询 ID 分组，按调用次数降序取最多 128 组。大版本升级后检查[扩展兼容性](/zh/compatibility/#pg-stat-statements)。如果监控 SQL 占满榜单，可调整[专用监控账号的跟踪设置](/zh/deploy/#monitoring-sql)。
 - `pg_table_size` 在每个数据库中按总大小返回最多 256 张普通表。两个可选膨胀查询分别按表或索引的总字节数从大到小排序，各返回最多 64 行。行数上限约束输出规模，计算和排序仍可能耗时。
 - 等待事件采样依赖扩展，并可能产生随负载变化的维度。
 

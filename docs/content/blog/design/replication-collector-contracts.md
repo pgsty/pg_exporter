@@ -2,13 +2,27 @@
 title: "Correcting Replication Collector Identity and Semantics"
 linkTitle: "Replication Collector Corrections"
 date: "2026-10-22T00:00:00+08:00"
-lastmod: "2026-10-23T00:00:00+08:00"
+lastmod: "2026-12-12T00:00:00+08:00"
 authors: [Vonng]
 description: "Minimal corrections to subscription identity, receiver states, origin permissions, and relation counts"
-summary: "Shipped in v1.5.0. Add database identity to subscriptions, correct receiver mappings, and clarify optional permissions and table/sequence counts."
+summary: "v1.5.0 corrected subscription identity and receiver states. A subsequent development change marks local lag as unknown when a standby cannot confirm streaming."
 categories: [design]
 tags: [Design, PostgreSQL, Compatibility, Prometheus]
 ---
+
+## Local lag on a standby {#replica-lag}
+
+> **Implemented but unreleased.** Decided and verified on 2026-12-12 for both copies of `0110-pg.yml` in the working tree based on `main` at `9d6816c`. The change is absent from v1.7.2. Merge, tagging, packaging, deployment and production verification remain pending.
+
+After a disconnect, a standby can finish replaying all the WAL it received. Its two local positions then match even as the upstream keeps writing. A primary still reports `pg_lag` as zero. A standby estimates lag only when the receiver visibly reports `streaming`. Matching receive and replay positions give zero. Otherwise the estimate is the age in seconds of the last replayed transaction timestamp. Unknown receiver state produces SQL NULL, which the existing Gauge conversion exports as NaN. PostgreSQL 9.1–9.5 lack receiver statistics and 9.6 hides the state from ordinary users, so those standbys report NaN in these cases.
+
+Read the state during the `pg` refresh and reuse the sampled LSNs. The independent `pg_recv` collector has its own cache lifetime and emits no sample when the row disappears. Role checks, `pg_up` and `/replica` keep their existing semantics. Receiver state can take time to reflect a network failure. Even while streaming, this local estimate cannot prove that the standby has caught up with its upstream. Alert separately on missing or unhealthy receivers where continuous streaming is expected.
+
+Referencing `pg_stat_wal_receiver` directly triggers a permission error before CASE runs if the role lacks access to the view. Check read access to the view's `status` column and use the status field of its backing function `pg_stat_get_wal_receiver()`. The function enforces PostgreSQL statistics visibility. If an administrator has also revoked EXECUTE on the function itself, static SQL still fails during expression initialization. [Adjust the collector](/collectors/#replica-lag) before rollout in that case. The base query remains fatal so that genuine failures remain visible.
+
+Tests using the actual YAML on physical PostgreSQL 9.1–9.6 and 10–19 pairs covered streaming, disconnection and reconnection. In full HTTP scrapes on 18.7, pausing replay during writes gave positive lag, and catching up restored zero. After disconnection both positions still matched, `pg_lag` was NaN, `pg_up` was 1 and `/replica` returned 200. Revoking read access to the view left the base query working while the independent `pg_recv` and `pg_timeline` queries reported permission errors.
+
+## Scope of the v1.5.0 corrections {#shipped-scope}
 
 > **Status:** Shipped in v1.5.0.<br>
 > **Decision date / last verified:** 2026-10-22 / 2026-10-23.<br>

@@ -190,6 +190,14 @@ groups:
 
 Adapt the selector and matching labels to your target identity; monitor `up` and `pg_up` failures separately. For a known individual target, [`absent_over_time()`](https://prometheus.io/docs/prometheus/latest/querying/functions/#absent_over_time) is another option. A fleet-wide `absent(metric)` alone cannot detect one missing target while others still emit the metric. Likewise, `pg_recv_state != 0` cannot detect a receiver row that has disappeared; streaming-standby monitoring needs a separate expected-receiver presence check.
 
+For example, suppose every standby in `job="pg-stream"` should stream continuously and the login can see receiver state. The expression below detects both unhealthy states and missing samples per target. Allow time for receiver cache refresh and brief reconnects. Exclude archive-only recovery.
+
+```promql
+((pg_up{job="pg-stream"} == 1) and on (job, instance)
+ (pg_in_recovery{job="pg-stream"} == 1))
+unless on (job, instance) (pg_recv_state{job="pg-stream"} == 0)
+```
+
 ## v{{< download-version >}} Release Artifacts {#release-artifacts}
 
 | Artifact | Operating system | Architectures |
@@ -222,3 +230,17 @@ Collector selection also depends on the target database:
 - Auxiliary-view collectors such as table/index bloat require their views and privileges.
 
 Scrape `/metrics` once, then use [`/explain`](/api/#get-explain) to inspect the current plan and `/stat` to check query results. [Bundled Collectors](/collectors/) lists the prerequisites for each file.
+
+### pg_stat_statements after a major upgrade {#pg-stat-statements}
+
+`pg_query` runs once in the exporter's **main connection database**. The `extension:pg_stat_statements` tag checks only for installation there. The server version selects the SQL branch, while the extension definitions in that database determine the available result columns. Installing the extension only in an auto-discovered database leaves this collector inactive.
+
+| PostgreSQL | Collector | Upstream interface | Key fields |
+|---|---|---|---|
+| 9.1–9.3 | Legacy `pg_query_91` | 1.0–1.1, view | `md5(query)`, `total_time` |
+| 9.4–9.6, 10–12 | Legacy `pg_query_94`, default `pg_query_10` | 1.2–1.7, `pg_stat_statements(false)` | `queryid`, `total_time`, `blk_*_time` |
+| 13–16 | `pg_query_13` | 1.8–1.10, same function | `total_exec_time`, `wal_bytes`, `blk_*_time` |
+| 17–19 | `pg_query_17` | 1.11–1.13 verified, same function | `total_exec_time`, `wal_bytes`, `shared_blk_*_time` |
+{.wide .expand}
+
+Each row summarizes interfaces shipped across that group of servers. Individual servers may offer only part of the range. On PG18, version 1.11 works even though the default is 1.12, while 1.10 lacks the shared block timing columns. [Check the function itself](/troubleshooting/#pg-query) before acting on a version mismatch. The upstream upgrade scripts show the changes to the [Boolean argument and queryid](https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.1--1.2.sql), [execution time and WAL](https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.7--1.8.sql) and [shared block timing](https://github.com/postgres/postgres/blob/REL_18_STABLE/contrib/pg_stat_statements/pg_stat_statements--1.10--1.11.sql).

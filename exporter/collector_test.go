@@ -15,6 +15,37 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+// With another result set available, database/sql leaves Close to the caller.
+type trailingRows struct {
+	driver.Rows
+	closeErr error
+}
+
+func (*trailingRows) HasNextResultSet() bool { return true }
+func (*trailingRows) NextResultSet() error   { return errors.New("unexpected second result set") }
+func (r *trailingRows) Close() error         { return r.closeErr }
+
+func TestCollectorChecksTrailingResults(t *testing.T) {
+	late := errors.New("late statement failed")
+	var closeErr error
+	s := contextTestServer(t, func(context.Context, string) (driver.Rows, error) {
+		return &trailingRows{scalarRows(int64(42)), closeErr}, nil
+	})
+	c := contextTestCollector(t, s, blockingCollector)
+	c.Fatal = true
+	ch := make(chan prometheus.Metric, 2)
+	s.Collect(ch)
+	if !s.UP || len(ch) != 1 || c.ResultSize() != 1 {
+		t.Fatal("first result set was not published")
+	}
+	closeErr = late
+	s.DisableCache = true
+	s.Collect(ch)
+	if s.UP || !errors.Is(c.Error(), late) || len(ch) != 1 || c.ResultSize() != 0 {
+		t.Fatalf("late failure: up=%v err=%v sent=%d cached=%d", s.UP, c.Error(), len(ch), c.ResultSize())
+	}
+}
+
 func TestCollectorMissingLabelColumnFailsAtomically(t *testing.T) {
 	tests := []struct {
 		name   string

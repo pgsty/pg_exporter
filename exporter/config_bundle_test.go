@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,6 +124,116 @@ func TestConfigVersionCoverage(t *testing.T) {
 	t.Run("Legacy PG9.1..PG9.6", func(t *testing.T) {
 		assertConfigVersionCoverage(t, "legacy/config", []int{90100, 90200, 90300, 90400, 90500, 90600}, false, true)
 	})
+}
+
+func TestBundledObservations(t *testing.T) {
+	placeholder := regexp.MustCompile(`'N/A'\s+AS primary_conninfo\b`)
+	unknownLag := regexp.MustCompile(`NULL::FLOAT\s+AS lag\b`)
+	for _, dir := range []string{"config", "legacy/config"} {
+		queries := loadConfigDirForTest(t, dir)
+		for branch, q := range queries {
+			switch q.Name {
+			case "pg":
+				lag := q.Columns["lag"]
+				if lag == nil || lag.Usage != GAUGE || lag.hasDefault || !q.Fatal {
+					t.Errorf("%s/%s must keep pg_lag nullable and the base query fatal", dir, branch)
+				}
+				if !q.HasTag("replica") {
+					continue
+				}
+				if q.MinVersion < 90600 {
+					if !unknownLag.MatchString(q.SQL) || strings.Contains(q.SQL, "wal_receiver") {
+						t.Errorf("%s/%s must return NULL lag without receiver statistics", dir, branch)
+					}
+				} else if !strings.Contains(q.SQL, "pg_stat_get_wal_receiver()") {
+					t.Errorf("%s/%s must check receiver status", dir, branch)
+				}
+			case "pg_meta":
+				if !slices.Contains(q.LabelNames, "primary_conninfo") || !placeholder.MatchString(q.SQL) ||
+					strings.Count(q.SQL, "primary_conninfo") != 1 {
+					t.Errorf("%s/%s must keep the placeholder without reading primary_conninfo", dir, branch)
+				}
+			case "pg_wait":
+				pid := "pid"
+				if q.MinVersion == 90100 {
+					pid = "procpid"
+				}
+				if !strings.Contains(q.SQL, "WHERE "+pid+" <> pg_backend_pid()") {
+					t.Errorf("%s/%s must exclude its own backend", dir, branch)
+				}
+			}
+		}
+		if dir == "config" {
+			q := queries["pg_seq"]
+			for name, usage := range map[string]string{"last_value": GAUGE, "blks_read": COUNTER, "blks_hit": COUNTER} {
+				if q == nil || q.Columns[name] == nil || q.Columns[name].Usage != usage {
+					t.Errorf("pg_seq_%s must be a %s", name, usage)
+				}
+			}
+		}
+	}
+}
+
+func TestReplicaLagSQL(t *testing.T) {
+	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var version int
+	if err := db.QueryRow("SHOW server_version_num").Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version < 90400 {
+		t.Skip("the receiver fixtures require the pg_lsn type")
+	}
+
+	// Run the bundled SELECTs on a regular primary. Substitute only standby
+	// inputs so transient receiver states and a fixed replay age are repeatable.
+	for _, tc := range []struct{ dir, branch, receive, replay, paused string }{
+		{"config", "pg_replica_only", "pg_last_wal_receive_lsn()", "pg_last_wal_replay_lsn()", "pg_is_wal_replay_paused()"},
+		{"legacy/config", "pg_replica_96", "pg_last_xlog_receive_location()", "pg_last_xlog_replay_location()", "pg_is_xlog_replay_paused()"},
+	} {
+		q := loadConfigDirForTest(t, tc.dir)[tc.branch]
+		if q == nil {
+			t.Fatalf("missing %s/%s", tc.dir, tc.branch)
+		}
+		query := strings.NewReplacer(
+			"pg_catalog.has_column_privilege('pg_catalog.pg_stat_wal_receiver', 'status', 'SELECT')", "$1::boolean",
+			"(pg_catalog.pg_stat_get_wal_receiver()).status", "$2::text",
+			tc.receive, "$3::pg_lsn", tc.replay, "'0/1'::pg_lsn", tc.paused, "false",
+			"pg_last_xact_replay_timestamp()", "now() - $4::interval",
+		).Replace(strings.TrimSuffix(strings.TrimSpace(q.SQL), ";"))
+		for _, test := range []struct {
+			visible bool
+			status  any
+			receive string
+			age     any
+			want    float64
+		}{
+			{true, "streaming", "0/1", "42 seconds", 0},
+			{true, "streaming", "0/2", "42 seconds", 42},
+			{true, "streaming", "0/2", nil, math.NaN()},
+			{true, nil, "0/1", "42 seconds", math.NaN()},
+			{true, "waiting", "0/2", "42 seconds", math.NaN()},
+			{true, "connecting", "0/1", "42 seconds", math.NaN()},
+			{false, "streaming", "0/1", "42 seconds", math.NaN()},
+		} {
+			var raw any
+			err := db.QueryRow("SELECT lag FROM ("+query+") AS sample", test.visible, test.status, test.receive, test.age).Scan(&raw)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.branch, err)
+			}
+			got := castFloat64(raw, q.Columns["lag"])
+			if got != test.want && !(math.IsNaN(got) && math.IsNaN(test.want)) {
+				t.Errorf("%s %+v: got %v", tc.branch, test, got)
+			}
+		}
+	}
 }
 
 func TestPgBouncerStatsLoginColumns(t *testing.T) {

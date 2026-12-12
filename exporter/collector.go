@@ -122,7 +122,7 @@ func (q *Collector) collectWithParams(ctx context.Context, ch chan<- prometheus.
 		q.cacheHit = true
 		q.scrapeDone = time.Now()
 	}
-	outcome := q.outcomeLocked(clock)
+	outcome := q.outcomeLocked(clock, disableCache)
 	for _, metric := range q.result {
 		select {
 		case ch <- metric:
@@ -133,10 +133,14 @@ func (q *Collector) collectWithParams(ctx context.Context, ch chan<- prometheus.
 	return outcome
 }
 
-func (q *Collector) outcomeLocked(clock time.Time) collectOutcome {
+func (q *Collector) outcomeLocked(clock time.Time, disableCache bool) collectOutcome {
+	var ttl float64
+	if !disableCache {
+		ttl = q.cacheRemaining(clock, q.scrapeDone).Seconds()
+	}
 	return collectOutcome{
 		executed:         true,
-		cacheTTL:         q.cacheRemaining(clock, q.scrapeDone).Seconds(),
+		cacheTTL:         ttl,
 		execDuration:     q.scrapeDuration.Seconds(),
 		metricCount:      len(q.result),
 		cacheHit:         q.cacheHit,
@@ -349,6 +353,12 @@ func (q *Collector) executeContextWithDatname(ctx context.Context, datname strin
 	pending, histograms, err := q.scanRows(ctx, rows, len(columnNames), labelIdxs, metrics, firstScalar, pending)
 	if err != nil {
 		q.err = err
+		return
+	}
+	// Only the first result set supplies samples. Draining the rest can
+	// still report an error from a later statement in the same query.
+	if err := rows.Close(); err != nil {
+		q.err = fmt.Errorf("query [%s] failed closing rows: %w", q.Name, err)
 		return
 	}
 

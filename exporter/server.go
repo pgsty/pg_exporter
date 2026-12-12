@@ -916,7 +916,8 @@ func NewServer(dsn string, opts ...ServerOpt) *Server {
 		opt(s)
 	}
 	s.Database = ParseDatname(dsn)
-	if s.Database == "pgbouncer" {
+	// Discovered names came from pg_database, even one named "pgbouncer".
+	if !s.Forked && s.Database == "pgbouncer" {
 		logInfof("datname pgbouncer detected, enabling pgbouncer mode")
 		s.PgbouncerMode = true
 		s.beforeScrape = pgbouncerPrecheck

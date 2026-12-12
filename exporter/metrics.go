@@ -9,6 +9,7 @@ import (
 // internalMetrics owns the exporter's built-in self-monitoring metrics and
 // dynamic per-server / per-query descriptors.
 type internalMetrics struct {
+	families         map[string]bool
 	up               prometheus.Gauge
 	version          prometheus.Gauge
 	recovery         prometheus.Gauge
@@ -37,19 +38,25 @@ type internalMetrics struct {
 }
 
 func newInternalMetrics(namespace string, constLabels prometheus.Labels) *internalMetrics {
-	m := &internalMetrics{}
+	m := &internalMetrics{families: make(map[string]bool)}
+	// Derive the reserved names from the same descriptors we publish.
+	family := func(subsystem, name string) string {
+		full := prometheus.BuildFQName(namespace, subsystem, name)
+		m.families[full] = true
+		return full
+	}
 	gauge := func(subsystem, name, help string) prometheus.Gauge {
 		return prometheus.NewGauge(prometheus.GaugeOpts{
-			Namespace: namespace, Subsystem: subsystem, Name: name, Help: help, ConstLabels: constLabels,
+			Name: family(subsystem, name), Help: help, ConstLabels: constLabels,
 		})
 	}
 	counter := func(subsystem, name, help string) prometheus.Counter {
 		return prometheus.NewCounter(prometheus.CounterOpts{
-			Namespace: namespace, Subsystem: subsystem, Name: name, Help: help, ConstLabels: constLabels,
+			Name: family(subsystem, name), Help: help, ConstLabels: constLabels,
 		})
 	}
 	desc := func(subsystem, name, help string, labels ...string) *prometheus.Desc {
-		return prometheus.NewDesc(prometheus.BuildFQName(namespace, subsystem, name), help, labels, constLabels)
+		return prometheus.NewDesc(family(subsystem, name), help, labels, constLabels)
 	}
 
 	m.up = gauge("", "up", "last scrape was able to connect to the server: 1 for yes, 0 for no")
@@ -71,8 +78,7 @@ func newInternalMetrics(namespace string, constLabels prometheus.Labels) *intern
 		}
 	}
 	m.buildInfo = prometheus.NewGauge(prometheus.GaugeOpts{
-		Namespace:   namespace,
-		Name:        "exporter_build_info",
+		Name:        family("exporter", "build_info"),
 		Help:        "A metric with a constant '1' value labeled with version, revision, branch, goversion, builddate, goos, and goarch from which pg_exporter was built.",
 		ConstLabels: buildInfoLabels,
 	})

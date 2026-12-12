@@ -9,6 +9,8 @@ The legacy bundle is maintained separately on `main`; it is not included in bina
 
 For v1.7.1, use the legacy YAML from the same source checkout. On PostgreSQL 9.1 standbys, `pg_db_age` and `pg_table_age` report `NaN` while the remaining database and table statistics stay available. On 9.1–9.3 standbys, a non-superuser sees `NaN` for `pg_is_wal_replay_paused` and still gets replication lag. On 9.6 standbys, `pg_recovery` reads `pg_control_recovery()` using the 9.6 column names.
 
+The development bundle after v1.7.2 reports `pg_lag` as `NaN` on 9.1–9.5 standbys because these servers lack WAL receiver statistics. On 9.6, ordinary monitoring roles also get `NaN` because PostgreSQL hides the state. Receive and replay positions remain available. [Standby lag](../docs/content/collectors.md#replica-lag)
+
 Download the maintained bundle independently of the exporter binary:
 
 ```bash

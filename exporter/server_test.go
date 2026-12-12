@@ -63,6 +63,12 @@ func TestNewServerAndBasics(t *testing.T) {
 	if s2 := NewServer("postgresql://user:pass@localhost:5432/pgbouncer"); !s2.PgbouncerMode {
 		t.Fatal("pgbouncer database should trigger pgbouncer mode")
 	}
+	e := &Exporter{dsn: "postgres://monitor@localhost/postgres", server: s}
+	e.CreateServer("pgbouncer")
+	child := e.servers["pgbouncer"]
+	if !child.Forked || child.PgbouncerMode || child.Database != "pgbouncer" {
+		t.Fatalf("unexpected discovered database: %+v", child)
+	}
 }
 
 func TestServerPoolCapacityAtFirstUse(t *testing.T) {

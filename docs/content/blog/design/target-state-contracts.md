@@ -2,7 +2,7 @@
 title: "Target Identity and Consistent Health Responses"
 linkTitle: "Target State Contracts"
 date: "2026-10-23T00:00:00+08:00"
-lastmod: "2026-12-09T00:00:00+08:00"
+lastmod: "2026-12-12T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
@@ -71,6 +71,22 @@ Before v1.6.0, the main server's collection lock delayed background probes, and 
 After the constructor's initial state, publish health only from serialized health probes. Scrape results continue to update `pg_up` and `pg_in_recovery`, but no longer write the HTTP health snapshot. Routes, response codes, and the one-second probe interval remain. Health describes the most recently completed reachability/role probe; a fatal collector failure is represented by scrape metrics rather than by a separate writer to health.
 
 This avoids timestamp arbitration between two writers and a second connection pool. No new health flag, worker, or synchronous SQL in HTTP health handlers is needed. Regression tests must keep probes responsive during a blocked collector, preserve newer role/failure observations when a child scrape finishes, and cover initialization, concurrent explicit/background probes, and shutdown under the race detector.
+
+## Expiring role observations and discovered targets {#probe-expiry}
+
+> **Implemented locally, unreleased.** Decided and verified on 2026-12-12 in the working tree based on `main` at `9d6816c`, after v1.7.2. Merge, tagging, packaging, deployment and production verification remain pending.
+
+An established connection can stop delivering responses while the driver is canceling a query. With the v1.7.2 probe loop blocked during a standby promotion, `/replica` still returned 200 seven seconds after PostgreSQL had left recovery. A router needs a limit on how long it can rely on a successful observation.
+
+Publish the role and timestamp together. Measure the snapshot's age from publication. Allow one second for the next tick, the effective `--connect-timeout` for the probe, and one extra tick for scheduling jitter. At that age (2.1 seconds by default), the reader treats the snapshot as `unknown`. All health and role routes return 503 until a probe publishes a new observation. A missed tick alone does not eject a healthy node. A longer probe timeout also delays detection of a stalled connection.
+
+The driver may receive the role before a promotion and finish reading the reply afterwards. Discard a success if the probe took at least `--connect-timeout` (100 ms by default). The previous snapshot keeps its original timestamp, so a late reply cannot extend its lifetime or restore an expired role. Probe failures still publish `down` or `starting` as usual.
+
+The caller still reads a single atomic snapshot. No request starts a query or a replacement worker. This bounds the age of the response without forcing a network read to return. Collection and `pg_up` retain their own lifecycle.
+
+Only the initial connection uses the database name `pgbouncer` to select the admin protocol. A database discovered in PostgreSQL's own catalog remains a PostgreSQL target even with that name. This avoids an extra protocol probe and leaves direct connections unchanged.
+
+In a PostgreSQL 18.7 standby promotion with probe replies held back on an established connection, `/replica`, `/primary` and `/readiness` returned `503 unknown` after expiry. In a second run, we delayed only the end of a reply whose row already indicated a standby. Releasing it after promotion left both role routes at 503. The next timely probe changed `/primary` to 200 and `/replica` to 404. A discovered PostgreSQL database named `pgbouncer` and a separate PgBouncer 1.26.1 admin connection exercised both protocol choices.
 
 ## Metrics route {#metrics-route}
 

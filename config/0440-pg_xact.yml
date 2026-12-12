@@ -10,7 +10,7 @@ pg_xact:
   tags: [ cluster ]
   metrics:
     - xmin: { usage: COUNTER ,description: "Earliest txid that is still active" }
-    - xmax: { usage: COUNTER ,description: "First as-yet-unassigned txid. txid >= this are invisible." }
-    - xnum: { usage: GAUGE   ,description: "Current active transaction count" }
+    - xmax: { usage: COUNTER ,description: "Snapshot upper bound, XIDs at or above it are invisible" }
+    - xnum: { usage: GAUGE   ,description: "Number of in-progress XIDs listed in the current snapshot" }
 
 
