@@ -4,9 +4,9 @@
 # License   :   Apache-2.0 @ https://github.com/pgsty/pg_exporter
 # Copyright :   2018-2026  Ruohang Feng / Vonng (rh@vonng.com)
 #==============================================================#
-VERSION               ?= v1.7.2
+VERSION               ?= v1.8.0
 DOCKER_REPO           ?= pgsty/pg_exporter
-GOLANGCI_LINT_VERSION ?= v2.15.0
+GOLANGCI_LINT_VERSION ?= v2.16.0
 BUILD_DATE   := $(shell date '+%Y%m%d%H%M%S')
 GIT_BRANCH   := $(shell git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 GIT_REVISION := $(shell git rev-parse --short HEAD 2>/dev/null  || echo "HEAD")
