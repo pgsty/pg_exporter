@@ -34,7 +34,7 @@ CREATE ROLE monitor
 GRANT pg_monitor TO monitor;
 ```
 
-在 v1.7.1 中，监控角色需要在每个 PostgreSQL 目标库读取 `pg_catalog.pg_database` 的 `datname` 和 `oid` 两列。默认目录权限已允许读取。若按列限制目录权限，请在各监控库补授缺少的列。例如，已有 `datname` 读取权限时，只需执行 `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`。主连接还使用 `datallowconn` 和 `datistemplate` 枚举数据库。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
+从 v1.7.1 起，监控角色需要在每个 PostgreSQL 目标库读取 `pg_catalog.pg_database` 的 `datname` 和 `oid` 两列。默认目录权限已允许读取。若按列限制目录权限，请在各监控库补授缺少的列。例如，已有 `datname` 读取权限时，只需执行 `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`。主连接还使用 `datallowconn` 和 `datistemplate` 枚举数据库。[同名数据库替换](/zh/design/target-state-contracts/#database-replacement)
 
 PostgreSQL 10–13 的内置订阅采集器（自 v1.5.0 起）还需要在 Exporter 的 **主连接数据库** 中执行以下列级授权，不能只在订阅所属数据库授权：
 
@@ -152,11 +152,11 @@ scrape_configs:
 
 ## 保护配置文件 {#protect-configuration-files}
 
-在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.7.2 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
+在 Linux 上复制或部署配置时，保留所用软件包的文件权限。GitHub v1.8.0 包将 `/etc/pg_exporter.yml` 和 `/etc/default/pg_exporter` 均安装为 `0700 prometheus:prometheus`。`1.6.1-1PGSTY` 包的两份文件权限均为 `0640`，采集器 YAML 属于 `root:prometheus`，systemd 读取的环境文件属于 `root:root`。数据库密码应存入密码文件或凭据文件。[软件包文件位置](/zh/install/#file-layout)
 
-在 PG13+ 上，默认指标 `pg_meta_info` 会将 `primary_conninfo` 的值作为标签导出。请将复制密码放在 PostgreSQL 操作系统账号可读的密码文件中。若要从指标中移除上游连接设置，可将实际使用的 `pg_meta` 分支中的 `primary_conninfo` 列设为 `usage: DISCARD` 后重载 YAML。这会改变该指标的标签集。[该版本的采集器定义](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
+v1.8.0 的采集器 YAML 保留 `pg_meta_info` 的 `primary_conninfo` 标签，将值固定为 `N/A`，不再读取上游连接串。[采集器定义](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 
-**开发版（v1.7.2 之后）** 新版 YAML 保留标签键并使用常量 `N/A`，不读取上游连接串。沿用旧配置时，仅替换二进制无法隐藏该值。可在当前分支中把相应的查询列改成 `'N/A' AS primary_conninfo` 并重载。原标签值不同的目标会产生新时序，历史样本仍保留旧值。若曾导出密码，请轮换相关凭据。
+PG13+ 上的旧版 YAML 可能仍会导出上游连接串。升级程序后，请同步更新实际加载的配置。自管配置可在生效的 `pg_meta` 分支中改用 `'N/A' AS primary_conninfo` 并重载。标签值变化会产生新时序，历史样本仍保留旧值。复制密码应存入 PostgreSQL 操作系统账号可读的密码文件。若曾导出密码，请轮换相关凭据。
 
 部署前也要审查自定义标签。数据库名、客户标识、租户名和 SQL 指纹都可能随 Prometheus 标签进入远端存储、告警和仪表盘。
 
@@ -175,6 +175,6 @@ curl --cacert /etc/prometheus/ca/pg_exporter-ca.crt \
 
 ## 工具链安全更新 {#toolchain-security-updates}
 
-v1.7.2 的二进制内置 Go 1.27.5 运行时，模块清单将 `x/crypto` 和 `x/net` 分别升至 v0.60.0 和 v0.64.0。从 v1.7.1 升级时，替换二进制、软件包或容器镜像即可。现有采集器配置可继续使用。[v1.7.2 发布说明](/zh/release/v1.7.2/)
+v1.8.0 使用 Go 1.27.5 构建，依赖 `x/crypto` v0.61.0、`x/net` v0.65.0 和 `x/sys` v0.51.0。从 v1.7.x 升级时，请同时更新采集器 YAML。[v1.8.0 升级说明](/zh/release/v1.8.0/#upgrade)
 
 v1.6.1 使用 Go 1.27.4 与更新后的依赖（包括 `x/net` 0.62.0）；v1.7.0 使用 Go 1.27.4 并将 `x/net` 升至 0.63.0、`x/crypto` 升至 0.59.0、`exporter-toolkit` 升至 0.21.0、`prometheus/common` 升至 0.74.0。两者均保留 v1.5.0 已记录的安全修复。[发布安全说明](/zh/release/v1.5.0/#security-updates)列出了纳入的 CVE 修复，并区分静态符号／包匹配与未导入模块的公告。

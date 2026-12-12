@@ -8,7 +8,7 @@ tags: [Design, PostgreSQL, Prometheus]
 summary: "Late SQL errors, built-in metric names, four bundled collector corrections and how pg_stat_statements compatibility affects pg_query selection."
 ---
 
-> **Implemented locally, unreleased.** Decided and verified on 2026-12-12 in the working tree based on `main` at `9d6816c`, after v1.7.2. Merge, tagging, packaging, deployment and production verification remain pending.
+> **Shipped in [v1.8.0](/release/v1.8.0/).** Decided and verified on 2026-12-12. The implementation landed on `main` at `c105e17`. The release tag points to `3149aaa`. Binary archives, RPMs, DEBs and container images are published. Production deployment and live traffic verification remain outside this scope.
 
 ## Publication and reload {#publication}
 

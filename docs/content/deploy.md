@@ -118,7 +118,9 @@ Beyond `/metrics`, the `/reload`, `/explain`, and `/stat` management endpoints l
 
 ## Systemd Deployment (RPM/DEB packages) {#systemd-deployment-rpmdeb-packages}
 
-The packaged service runs `/usr/bin/pg_exporter` as `prometheus` and loads collectors from `/etc/pg_exporter.yml`. In the v1.7.2 GitHub release, the DEB installs the unit under `/lib/systemd/system/` and the RPM uses `/usr/lib/systemd/system/`. The `1.6.1-1PGSTY` packages in `pigsty-infra` use `/usr/lib/systemd/system/` for both formats. Run `systemctl show -p FragmentPath pg_exporter` to find the loaded unit. See the [package file layout](/install/#file-layout).
+**Upgrading from v1.7.x.** Check which collector YAML the service loads. For a modified file, RPM can leave the new definitions in `.rpmnew`. Debian can prompt you to choose a version. If you keep the local file, check `.dpkg-dist`. Merge the collector changes, restart the service, and check `/version` and `/metrics`. [Upgrade checks](/release/v1.8.0/#upgrade)
+
+The packaged service runs `/usr/bin/pg_exporter` as `prometheus` and loads collectors from `/etc/pg_exporter.yml`. In the v1.8.0 GitHub release, the DEB installs the unit under `/lib/systemd/system/` and the RPM uses `/usr/lib/systemd/system/`. The `1.6.1-1PGSTY` packages in `pigsty-infra` use `/usr/lib/systemd/system/` for both formats. Run `systemctl show -p FragmentPath pg_exporter` to find the loaded unit. See the [package file layout](/install/#file-layout).
 
 Edit `/etc/default/pg_exporter` to set the target URL and any environment settings, such as `PG_EXPORTER_INCLUDE_DATABASE`. The unit passes `PG_EXPORTER_OPTS` to the binary for command-line flags such as `--log.level` and `--web.config.file`. Package upgrades preserve local edits to the environment and collector files.
 

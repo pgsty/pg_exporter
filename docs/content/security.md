@@ -34,7 +34,7 @@ CREATE ROLE monitor
 GRANT pg_monitor TO monitor;
 ```
 
-In v1.7.1, the monitoring role reads `datname` and `oid` from `pg_catalog.pg_database` on every PostgreSQL target. Standard catalog permissions allow this. If you restrict catalog access by column, grant any missing column in each monitored database. For example, a role already allowed to read `datname` can use `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`. The primary connection also reads `datallowconn` and `datistemplate` to list databases. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
+Since v1.7.1, the monitoring role reads `datname` and `oid` from `pg_catalog.pg_database` on every PostgreSQL target. Standard catalog permissions allow this. If you restrict catalog access by column, grant any missing column in each monitored database. For example, a role already allowed to read `datname` can use `GRANT SELECT (oid) ON pg_catalog.pg_database TO monitor;`. The primary connection also reads `datallowconn` and `datistemplate` to list databases. [Same-name database replacement](/design/target-state-contracts/#database-replacement)
 
 On PostgreSQL 10–13, the bundled subscription collector (since v1.5.0) also needs this column grant in the exporter’s **main connection database**, not merely in the databases owning subscriptions:
 
@@ -152,11 +152,11 @@ scrape_configs:
 
 ## Protect Configuration Files {#protect-configuration-files}
 
-On Linux, preserve the permissions set by your package. GitHub v1.7.2 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
+On Linux, preserve the permissions set by your package. GitHub v1.8.0 packages install both `/etc/pg_exporter.yml` and `/etc/default/pg_exporter` as `0700 prometheus:prometheus`. The `1.6.1-1PGSTY` packages use `0640` for both, with `root:prometheus` for the collector YAML and `root:root` for the environment file read by systemd. Keep the database password in a password or credentials file. [Package file locations](/install/#file-layout)
 
-On PG13+, the default `pg_meta_info` metric includes the value of `primary_conninfo` as a label. Keep the replication password in a passfile readable by PostgreSQL’s operating-system account. To omit the connection setting from metrics, set the `primary_conninfo` column to `usage: DISCARD` in the active `pg_meta` branch and reload the YAML. This changes the metric’s label set. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
+The v1.8.0 collector YAML keeps the `primary_conninfo` label on `pg_meta_info` and sets it to `N/A` without reading the upstream connection string. [Tagged collector definition](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml)
 
-**Unreleased changes after v1.7.2.** The updated YAML preserves the label key and selects a constant `N/A` without reading the connection string. An existing configuration keeps exporting its original SQL result after a binary upgrade. To keep the key, replace the expression with `'N/A' AS primary_conninfo` in the active branch and reload. A changed label value creates a new series. Historical samples retain the old value. Rotate any password previously exposed.
+Older YAML can still export upstream connection details on PG13+ after a binary upgrade. Update the configuration that the service loads. For a custom configuration, use `'N/A' AS primary_conninfo` in the active `pg_meta` branch and reload. A changed label value creates a new series. Historical samples retain the old value. Store replication passwords in a password file readable by the PostgreSQL OS account. Rotate any password previously exposed.
 
 Review custom labels before deployment. Database names, customer identifiers, tenant names, and SQL fingerprints can reach remote storage, alerts, and dashboards as Prometheus labels.
 
@@ -175,6 +175,6 @@ See [Production Deployment](/deploy/) for service examples and [Troubleshooting]
 
 ## Toolchain security updates {#toolchain-security-updates}
 
-v1.7.2 embeds the Go 1.27.5 runtime in the exporter binary. Its module manifest pins `x/crypto` v0.60.0 and `x/net` v0.64.0. To upgrade from v1.7.1, install the rebuilt binary, package or image and keep your existing collector configuration. [v1.7.2 release notes](/release/v1.7.2/)
+The v1.8.0 binary uses Go 1.27.5, `x/crypto` v0.61.0, `x/net` v0.65.0 and `x/sys` v0.51.0. When upgrading from v1.7.x, update your collector YAML too. [v1.8.0 upgrade guide](/release/v1.8.0/#upgrade)
 
 v1.6.1 uses Go 1.27.4 and refreshed modules, including `x/net` 0.62.0; v1.7.0 builds with Go 1.27.4 and updates `x/net` to 0.63.0, `x/crypto` to 0.59.0, `exporter-toolkit` to 0.21.0, and `prometheus/common` to 0.74.0. Both retain the security fixes documented for v1.5.0. The [release security notes](/release/v1.5.0/#security-updates) list the fixed CVEs and distinguish static symbol/package matches from unimported module advisories.

@@ -5,16 +5,16 @@ This directory contains the **legacy pg_exporter config bundle** for **PostgreSQ
 - `pg_exporter.yml`: merged legacy config (ready to use)
 - `config/`: separated collector definitions (source of truth)
 
-The legacy bundle is maintained separately on `main`; it is not included in binary archives or RPM/DEB packages. Use the current bundle rather than the copy in an older release tag. In particular, PostgreSQL 9.1 needs the table-size query's zero-TOAST guard: a table without a TOAST relation must report a zero TOAST size instead of querying relation OID 0.
+The legacy bundle ships in the source tree. Binary archives and RPM/DEB packages omit it. Use the matching release tag for a reproducible installation.
 
-For v1.7.1, use the legacy YAML from the same source checkout. On PostgreSQL 9.1 standbys, `pg_db_age` and `pg_table_age` report `NaN` while the remaining database and table statistics stay available. On 9.1–9.3 standbys, a non-superuser sees `NaN` for `pg_is_wal_replay_paused` and still gets replication lag. On 9.6 standbys, `pg_recovery` reads `pg_control_recovery()` using the 9.6 column names.
+Since v1.7.1, PostgreSQL 9.1 standbys report `NaN` for `pg_db_age` and `pg_table_age` while retaining other database and table statistics. Non-superusers see `NaN` for `pg_is_wal_replay_paused` on 9.1–9.3 standbys. The 9.6 branch uses the PostgreSQL 9.6 column names for `pg_control_recovery()`.
 
-The development bundle after v1.7.2 reports `pg_lag` as `NaN` on 9.1–9.5 standbys because these servers lack WAL receiver statistics. On 9.6, ordinary monitoring roles also get `NaN` because PostgreSQL hides the state. Receive and replay positions remain available. [Standby lag](../docs/content/collectors.md#replica-lag)
+The v1.8.0 bundle reports `pg_lag` as `NaN` on 9.1–9.5 standbys because these servers lack WAL receiver statistics. On 9.6, ordinary monitoring roles also get `NaN` because PostgreSQL hides the state. Receive and replay positions remain available. [Standby lag](../docs/content/collectors.md#replica-lag)
 
 Download the maintained bundle independently of the exporter binary:
 
 ```bash
-curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/main/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
+curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v1.8.0/legacy/pg_exporter.yml -o pg_exporter-legacy.yml
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
 

@@ -11,13 +11,13 @@ PG Exporter v{{< param version >}} 在 [`config/`](https://github.com/pgsty/pg_e
 
 文件名前缀只负责排序，并不是指标名。一个文件可以为同一指标命名空间定义多个版本或角色分支。PG Exporter 在首次抓取时根据目标实例信息选择符合条件的分支；对真实目标访问 [`GET /explain`](/zh/api/#get-explain)，即可查看最终执行计划。
 
-按指标名称跨版本分支去重，v1.7.2 定义了 **97 个分支、59 个采集器命名空间、462 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
+按指标名称跨版本分支去重，v1.8.0 定义了 **97 个分支、59 个采集器命名空间、462 个指标名**，其中包含默认禁用的采集器和 2 个 `HISTOGRAM` 定义，尚未展开直方图。一次抓取的实际序列数取决于选中的分支、结果行、标签和桶数。
 
 自 v1.7.0 起，PgBouncer 1.26+ 增加两个按 `datname` 区分数据库的指标（较 v1.6.1 的 96 个分支、460 个指标名新增 1 个分支与 2 个指标）：`pgbouncer_stat_total_client_login_count` 是成功登录次数的计数器，`pgbouncer_stat_avg_client_login_count` 是上个统计周期平均每秒登录次数的 Gauge。更新采集器 YAML 后重载即可采集；手工合并时，需要同时加入 `pgbouncer_stat_126` 分支，并为 `pgbouncer_stat_124` 设置 `max_version: 12600`。此外，`pg_table`、`pg_index` 与 `pg_seq` 改由 PostgreSQL 标准统计视图读取指标，撤销 `pg_index` 或 `pg_sequence` 的直接目录权限不会导致关系指标缺失。[PgBouncer 登录统计](/zh/design/target-state-contracts/#pgbouncer-login-stats) · [预检与多库调度](/zh/design/precheck-and-discovery-scheduling/#decisions)
 
 升级 PostgreSQL 或替换采集器配置前，请核对[指标兼容性与迁移对照表](/zh/compatibility/#metric-compatibility)。其中区分 v1.5.0 的标签／状态修正、PG19 的新增指标与语义变化、较早 PostgreSQL 版本已移除的指标，并提供避免告警因时序缺失而静默的检查方法。
 
-**开发版（v1.7.2 之后）** 加载新版 YAML 后，`pg_meta_info` 的 `primary_conninfo` 标签固定为 `N/A`，`pg_seq_last_value` 改为 Gauge，`pg_wait_count` 排除执行采集 SQL 的后端。某个分组没有其他后端时，该组不输出样本。`pg_xact_xnum` 统计快照列出的 XID，没有分配 XID 的只读事务不会计入。新版二进制还会将自动发现的 `pgbouncer` 库按普通 PostgreSQL 子库处理。直接连接同名库仍选择 PgBouncer 管理协议。[采集器变更](/zh/design/collector-results/#observations)
+**自 v1.8.0 起**，加载新版 YAML 后，`pg_meta_info` 的 `primary_conninfo` 标签固定为 `N/A`，`pg_seq_last_value` 改为 Gauge，`pg_wait_count` 排除执行采集 SQL 的后端。某个分组没有其他后端时，该组不输出样本。`pg_xact_xnum` 统计快照列出的 XID，没有分配 XID 的只读事务不会计入。新版二进制还会将自动发现的 `pgbouncer` 库按普通 PostgreSQL 子库处理。直接连接同名库仍选择 PgBouncer 管理协议。[采集器变更](/zh/design/collector-results/#observations)
 
 ## 从仪表盘查到原始指标 {#find-a-metric}
 
@@ -51,13 +51,13 @@ curl -fsS http://127.0.0.1:9630/metrics |
 
 ## 完整清单 {#complete-inventory}
 
-下表的文件链接指向已发布的 v{{< download-version >}} 配置。在 v1.7.1 中，PgBouncer 的 fatal 查询 `SHOW LISTS` 使用 1 秒 TTL。[缓存行为](/zh/config/#cache-control-ttl)
+下表的文件链接指向已发布的 v{{< download-version >}} 配置。从 v1.7.1 起，PgBouncer 的 fatal 查询 `SHOW LISTS` 使用 1 秒 TTL。[缓存行为](/zh/config/#cache-control-ttl)
 
 | 文件 | 命名空间 | 范围与前置条件 |
 |:---|:---|:---|
 | [`0000-doc.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0000-doc.yml) | 配置参考 | YAML 模式与采集器编写指南，不包含可执行采集器 |
 | [`0110-pg.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0110-pg.yml) | `pg` | 实例基础信息，区分主库与从库分支 |
-| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml) | `pg_meta` | 集群元数据。PG13+ 的 `primary_conninfo` 标签包含上游连接设置，见[凭据处理](/zh/security/#protect-configuration-files)。 |
+| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml) | `pg_meta` | 集群元数据。v1.8.0 的 `primary_conninfo` 标签固定为 `N/A`，见[凭据处理](/zh/security/#protect-configuration-files)。 |
 | [`0130-pg_setting.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0130-pg_setting.yml) | `pg_setting` | 共享参数与容量上限 |
 | [`0210-pg_repl.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0210-pg_repl.yml) | `pg_repl` | 复制发送端统计 |
 | [`0220-pg_sync_standby.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0220-pg_sync_standby.yml) | `pg_sync_standby` | 同步备库状态 |
@@ -169,7 +169,7 @@ v1.5.0 配置修正了订阅身份与接收器状态。替换旧采集器配置�
 
 ### 备库延迟 pg_lag {#replica-lag}
 
-**开发版（v1.7.2 之后）** 需更新并重载 `0110-pg.yml` 所在配置。主库仍返回 0。备库只有在 WAL 接收器可见且为 `streaming` 时才估算延迟。接收和回放 LSN 相同为 0，否则取距最近回放事务时间戳的秒数。断流、仅从归档恢复或状态不可见时返回 `NaN`。
+**自 v1.8.0 起**，需更新并重载 `0110-pg.yml` 所在配置。主库仍返回 0。备库只有在 WAL 接收器可见且为 `streaming` 时才估算延迟。接收和回放 LSN 相同为 0，否则取距最近回放事务时间戳的秒数。断流、仅从归档恢复或状态不可见时返回 `NaN`。
 
 在 PG10+ 上，缺少 `pg_read_all_stats` 权限的账号可能看不到接收器状态，即使流复制正常也会得到 `NaN`。内置角色 `pg_monitor` 包含该权限。PG9.1–9.5 备库以及普通监控用户连接的 PG9.6 备库始终返回 `NaN`。无需为此授予超级用户权限。
 

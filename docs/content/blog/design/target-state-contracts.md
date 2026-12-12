@@ -6,13 +6,13 @@ lastmod: "2026-12-12T00:00:00+08:00"
 authors: [Vonng]
 categories: [design]
 tags: [Design, PostgreSQL, Reliability]
-summary: "Database identity, health probes and collector selection, including cache invalidation on same-name database replacement in v1.7.1."
+summary: "Database identity, cache invalidation on replacement, and how v1.8.0 handles expired role snapshots and late probes."
 ---
 
 > The original contract shipped in **v1.5.0**, the health-probe amendment in **v1.6.0**, and startup PostgreSQL application names plus PgBouncer 1.26+ login statistics in **v1.7.0**.<br>
 > The original decision dates to 2026-10-23. The health-probe amendment was decided and verified on 2026-11-09, and the v1.7.0 amendments on 2026-12-04 (verified at release `364287d` on 2026-12-06).<br>
-> **Scope:** v1.5.0 (`1891254`), v1.6.0 (`6bee809`), v1.7.0 (`364287d`), and v1.7.1 (`4a5d241`). Covers target URL handling and database identity, metadata-driven collector selection, HTTP health snapshots, YAML durations, metrics-route validation, startup `application_name`, and PgBouncer 1.26+ stats.<br>
-> **Delivery:** Tags `v1.5.0`, `v1.6.0`, `v1.7.0`, and `v1.7.1` and their GitHub Release packages, archives, checksums, and Docker images are published. Production deployment and production-load verification remain separate.
+> **Scope:** v1.5.0 (`1891254`), v1.6.0 (`6bee809`), v1.7.0 (`364287d`), v1.7.1 (`4a5d241`), and v1.8.0 (`3149aaa`). Covers target URL handling and database identity, metadata-driven collector selection, HTTP health snapshots, YAML durations, metrics-route validation, startup `application_name`, and PgBouncer 1.26+ stats.<br>
+> **Delivery:** Tags `v1.5.0`, `v1.6.0`, `v1.7.0`, `v1.7.1`, and `v1.8.0` and their GitHub Release packages, archives, checksums, and Docker images are published. Production deployment and production-load verification remain separate.
 
 > The v1.7.1 amendments covering collector eligibility and database OIDs were verified at `2681679` and shipped on 2026-12-09. [v1.7.1 release](/release/v1.7.1/)
 
@@ -74,7 +74,7 @@ This avoids timestamp arbitration between two writers and a second connection po
 
 ## Expiring role observations and discovered targets {#probe-expiry}
 
-> **Implemented locally, unreleased.** Decided and verified on 2026-12-12 in the working tree based on `main` at `9d6816c`, after v1.7.2. Merge, tagging, packaging, deployment and production verification remain pending.
+> **Shipped in [v1.8.0](/release/v1.8.0/).** Decided and verified on 2026-12-12. The implementation landed on `main` at `c105e17`. The release tag points to `3149aaa`. Binary archives, RPMs, DEBs and container images are published. Production deployment and live traffic verification remain outside this scope.
 
 An established connection can stop delivering responses while the driver is canceling a query. With the v1.7.2 probe loop blocked during a standby promotion, `/replica` still returned 200 seven seconds after PostgreSQL had left recovery. A router needs a limit on how long it can rely on a successful observation.
 

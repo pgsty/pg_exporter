@@ -71,7 +71,7 @@ GRANT pg_monitor TO monitor;   -- PostgreSQL 10+
 
 ### 避免监控 SQL 占满 Top 128 {#monitoring-sql}
 
-`pg_query` 在整个实例中按调用次数排序。自动发现的每个数据库都会执行采集 SQL，这些语句可能挤掉业务查询。若需要保留监控开销统计，沿用原设置。若 exporter 有**专用登录账号**，管理员可以只关闭该账号新会话的语句记录。该账号仍能读取[已有的查询统计](/zh/compatibility/#pg-stat-statements)。
+`pg_query` 在整个实例中按调用次数排序。自动发现的每个数据库都会执行采集 SQL，这些语句可能挤掉业务查询。若需要保留监控开销统计，沿用原设置。如果导出器使用专用登录账号，管理员可以只关闭该账号新会话的语句记录。该账号仍能读取[已有的查询统计](/zh/compatibility/#pg-stat-statements)。
 
 先确认实际登录账号及其原有设置。以下示例使用 `monitor`。不要修改共享业务账号、权限组 `pg_monitor` 或全局设置。
 
@@ -118,7 +118,9 @@ export PG_EXPORTER_URL='postgres://monitor@db.example.com:5432/postgres?sslmode=
 
 ## Systemd 部署（RPM/DEB 包） {#systemd-deployment-rpmdeb-packages}
 
-软件包服务以 `prometheus` 用户运行 `/usr/bin/pg_exporter`，从 `/etc/pg_exporter.yml` 加载采集器。GitHub 发布的 v1.7.2 DEB 将服务单元安装到 `/lib/systemd/system/`，RPM 使用 `/usr/lib/systemd/system/`。`pigsty-infra` 仓库的 `1.6.1-1PGSTY` 两种包均使用 `/usr/lib/systemd/system/`。执行 `systemctl show -p FragmentPath pg_exporter` 可查看实际加载的单元，详见[软件包文件布局](/zh/install/#file-layout)。
+**从 v1.7.x 升级。** 更新程序时，请同时核对服务实际加载的采集器 YAML。RPM 会为修改过的配置保留新版 `.rpmnew` 文件。DEB 可能要求选择保留哪一份配置，保留本地版本时可在 `.dpkg-dist` 中查看新版。合并采集器改动后重启服务，核对 `/version` 和 `/metrics`。[升级检查](/zh/release/v1.8.0/#upgrade)
+
+软件包服务以 `prometheus` 用户运行 `/usr/bin/pg_exporter`，从 `/etc/pg_exporter.yml` 加载采集器。GitHub 发布的 v1.8.0 DEB 将服务单元安装到 `/lib/systemd/system/`，RPM 使用 `/usr/lib/systemd/system/`。`pigsty-infra` 仓库的 `1.6.1-1PGSTY` 两种包均使用 `/usr/lib/systemd/system/`。执行 `systemctl show -p FragmentPath pg_exporter` 可查看实际加载的单元，详见[软件包文件布局](/zh/install/#file-layout)。
 
 编辑 `/etc/default/pg_exporter`，设置目标 URL 以及 `PG_EXPORTER_INCLUDE_DATABASE` 等环境变量。`--log.level`、`--web.config.file` 等命令行参数通过 `PG_EXPORTER_OPTS` 传给程序。升级软件包时，环境文件与采集器配置的本地修改会保留。
 

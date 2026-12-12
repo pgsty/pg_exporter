@@ -34,7 +34,20 @@ The v1.7.0 release passes the full race and Go 1.21 HTTP-mux suites, `golangci-l
 
 ## Metric and Dashboard Compatibility {#metric-compatibility}
 
-An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), and [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
+An exporter upgrade and a PostgreSQL major-version upgrade can change different parts of the metric contract. The comparisons below use the bundled SQL collectors at tags [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config), [`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config), [`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config), [`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config), [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config), [`v1.7.2`](https://github.com/pgsty/pg_exporter/tree/v1.7.2/config), and [`v1.8.0`](https://github.com/pgsty/pg_exporter/tree/v1.8.0/config), including each column's `rename` setting. They describe exported metric names, not just PostgreSQL view columns or YAML filenames. Custom collectors and application-specific alert rules need their own review.
+
+### Exporter v1.7.2 → v1.8.0 {#exporter-180-metrics}
+
+You can upgrade the binary and collector configuration separately. Both binaries read either version of the YAML. Check which file the service loads, especially when using packages, templates or mounted files.
+
+| Change | Upgrade check |
+|---|---|
+| `pg_lag` reports `NaN` when the standby cannot confirm streaming | For continuous replication, [check receiver state and missing samples](#missing-metric-alerts) separately. Numeric thresholds miss `NaN`. |
+| `pg_meta_info` sets `primary_conninfo` to `N/A` | Update filters that match the old label value. Historical series retain their original values. |
+| `pg_seq_last_value` becomes a Gauge | Review panels using `rate()` or `increase()`. Read the position directly or use `delta()` to show net change. |
+| `pg_wait_count` excludes the collecting backend | A group disappears when it contains no other backends. |
+
+After the binary upgrade, expired role snapshots return `503 unknown`. The default lifetime is 2.1 seconds. Check how your load balancer handles [HTTP health responses](/api/#get-up). [v1.8.0 upgrade guide](/release/v1.8.0/#upgrade)
 
 ### Exporter v1.7.1 → v1.7.2 {#go-1275}
 
@@ -42,7 +55,7 @@ v1.7.2 rebuilds the exporter with Go 1.27.5. The default and PostgreSQL 9.x coll
 
 ### Exporter v1.7.0 → v1.7.1 {#shared-scrapes}
 
-The v1.7.1 binary at `2681679` passed primary, streaming-standby and auto-discovery checks as a non-superuser on all 16 versions from PostgreSQL 9.1–9.6 and 10–19. Metric names, label keys and types carry over from v1.7.0.
+The v1.7.1 tag points to `4a5d241`. The pre-release build at `2681679` passed primary, streaming-standby and auto-discovery checks as a non-superuser on all 16 versions from PostgreSQL 9.1–9.6 and 10–19. Metric names, label keys and types carry over from v1.7.0.
 
 During collection, concurrent metrics requests share one pass. Each exporter admits up to 32 HTTP requests, including slow writers. `promhttp_metric_handler_requests_total` counts responses by status and `pg_exporter_scrape_total_count` counts collection passes. Existing v1.6.0–v1.7.0 packages have the two-request limit. [Scrape lifetime](/design/scrape-lifetime/#shared-scrapes)
 

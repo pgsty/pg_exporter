@@ -11,13 +11,13 @@ The PG Exporter v{{< param version >}} configuration contains **58 YAML files** 
 
 The filename prefix is an ordering convention, not a metric name. A file can define multiple version- or role-specific branches with the same public metric namespace. On the first scrape, PG Exporter evaluates server facts and selects eligible branches; [`GET /explain`](/api/#get-explain) shows that plan for the connected target.
 
-Across version branches, v1.7.2 defines **97 branches, 59 collector namespaces, and 462 distinct metric names** before histogram expansion. This count includes disabled collectors and two `HISTOGRAM` definitions. The number of series in a scrape depends on the selected branches, rows, labels, and histogram buckets.
+Across version branches, v1.8.0 defines **97 branches, 59 collector namespaces, and 462 distinct metric names** before histogram expansion. This count includes disabled collectors and two `HISTOGRAM` definitions. The number of series in a scrape depends on the selected branches, rows, labels, and histogram buckets.
 
 Since v1.7.0, PgBouncer 1.26+ exposes the counter `pgbouncer_stat_total_client_login_count` for successful logins and the gauge `pgbouncer_stat_avg_client_login_count` for logins per second over the last statistics period, both labeled by `datname` (up from 96 branches and 460 distinct metric names in v1.6.1). Update the collector YAML and reload it; for custom configurations, merge both the new `pgbouncer_stat_126` branch and the `max_version: 12600` limit on `pgbouncer_stat_124`. In addition, `pg_table`, `pg_index`, and `pg_seq` read through PostgreSQL statistics views so restricted catalog ACLs on `pg_index` and `pg_sequence` do not drop relation metrics. [PgBouncer login statistics](/design/target-state-contracts/#pgbouncer-login-stats) · [Precheck and discovery scheduling](/design/precheck-and-discovery-scheduling/#decisions)
 
 Before upgrading PostgreSQL or replacing the collector configuration, review the [metric compatibility and migration tables](/compatibility/#metric-compatibility). They distinguish v1.5.0 label/state corrections, PG19 additions and semantic changes, and metrics removed at earlier PostgreSQL version boundaries, with checks for missing-series alerts.
 
-**Unreleased changes after v1.7.2.** With the updated YAML, `pg_meta_info` uses `N/A` for `primary_conninfo`, `pg_seq_last_value` becomes a Gauge, and `pg_wait_count` excludes the backend running the query. Groups with no other backends disappear. `pg_xact_xnum` counts XIDs listed in the snapshot, so a read-only transaction without an XID does not contribute. The updated binary treats a discovered database named `pgbouncer` as PostgreSQL. A direct connection to that name still selects the PgBouncer admin protocol. [Collector changes](/design/collector-results/#observations)
+**Since v1.8.0.** With the updated YAML, `pg_meta_info` uses `N/A` for `primary_conninfo`, `pg_seq_last_value` becomes a Gauge, and `pg_wait_count` excludes the backend running the query. Groups with no other backends disappear. `pg_xact_xnum` counts XIDs listed in the snapshot, so a read-only transaction without an XID does not contribute. The updated binary treats a discovered database named `pgbouncer` as PostgreSQL. A direct connection to that name still selects the PgBouncer admin protocol. [Collector changes](/design/collector-results/#observations)
 
 ## Find the raw metric behind a dashboard {#find-a-metric}
 
@@ -51,13 +51,13 @@ The `pg_db` collector reads `pg_stat_database.xact_commit` and labels each datab
 
 ## Complete Inventory {#complete-inventory}
 
-The file links open the published v{{< download-version >}} bundle. In v1.7.1, the fatal PgBouncer `SHOW LISTS` query has a one-second TTL. [Cache behavior](/config/#cache-control-ttl)
+The file links open the published v{{< download-version >}} bundle. Since v1.7.1, the fatal PgBouncer `SHOW LISTS` query has a one-second TTL. [Cache behavior](/config/#cache-control-ttl)
 
 | File | Namespace | Scope and requirement |
 |:---|:---|:---|
 | [`0000-doc.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0000-doc.yml) | config reference | YAML schema and collector authoring guide; no executable collector |
 | [`0110-pg.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0110-pg.yml) | `pg` | Basic server information, with primary and replica branches |
-| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml) | `pg_meta` | Cluster metadata. On PG13+ the `primary_conninfo` label contains the upstream connection setting. See [credential handling](/security/#protect-configuration-files). |
+| [`0120-pg_meta.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0120-pg_meta.yml) | `pg_meta` | Cluster metadata. The v1.8.0 YAML sets the `primary_conninfo` label to `N/A`. See [credential handling](/security/#protect-configuration-files). |
 | [`0130-pg_setting.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0130-pg_setting.yml) | `pg_setting` | Shared settings and capacity limits |
 | [`0210-pg_repl.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0210-pg_repl.yml) | `pg_repl` | Replication sender statistics |
 | [`0220-pg_sync_standby.yml`](https://github.com/pgsty/pg_exporter/blob/v{{< download-version >}}/config/0220-pg_sync_standby.yml) | `pg_sync_standby` | Synchronous standby status |
@@ -169,7 +169,7 @@ The v1.5.0 configuration corrects subscription identity and receiver states. Rev
 
 ### Standby lag with pg_lag {#replica-lag}
 
-**Development version after v1.7.2.** Update and reload the configuration containing `0110-pg.yml`. Primaries still report zero. A standby estimates lag only when the WAL receiver visibly reports `streaming`. Matching receive and replay LSNs give zero. Otherwise the estimate is the age of the last replayed transaction timestamp in seconds. Disconnected receivers, archive-only recovery and hidden state give `NaN`.
+**Since v1.8.0.** Update and reload the configuration containing `0110-pg.yml`. Primaries still report zero. A standby estimates lag only when the WAL receiver visibly reports `streaming`. Matching receive and replay LSNs give zero. Otherwise the estimate is the age of the last replayed transaction timestamp in seconds. Disconnected receivers, archive-only recovery and hidden state give `NaN`.
 
 On PG10+, a login without `pg_read_all_stats` privileges may see `NaN` even while streaming because the receiver status is hidden. The built-in `pg_monitor` role includes these privileges. Standbys on PG9.1–9.5 and ordinary monitoring logins on PG9.6 always get `NaN`. Do not grant `SUPERUSER` just to obtain a lag estimate.
 

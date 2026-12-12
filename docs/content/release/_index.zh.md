@@ -33,6 +33,6 @@ cascade:
 
 归档覆盖从 `v0.0.1` 到 `v{{< download-version >}}` 的全部 **{{< param tagged_versions >}} 个仓库标签**，每个版本都有中文和英文发布注记。
 
-其中 39 个版本有 GitHub Release，日期取自 Release 发布时间。`v0.0.1` 和 `v0.0.5` 只有 Git 标签，日期取自标签指向的提交。日期统一采用上海时区（`UTC+08:00`）。`v0.0.4` 和 `v0.1.0` 的 Release 提供 GitHub 生成的源码归档，未上传二进制附件。[Git 标签](https://github.com/pgsty/pg_exporter/tags) · [GitHub Releases](https://github.com/pgsty/pg_exporter/releases)
+其中 40 个版本有 GitHub Release，日期取自 Release 发布时间。`v0.0.1` 和 `v0.0.5` 只有 Git 标签，日期取自标签指向的提交。日期统一采用上海时区（`UTC+08:00`）。`v0.0.4` 和 `v0.1.0` 的 Release 提供 GitHub 生成的源码归档，未上传二进制附件。[Git 标签](https://github.com/pgsty/pg_exporter/tags) · [GitHub Releases](https://github.com/pgsty/pg_exporter/releases)
 
 当前软件包和安装命令见[下载页](/zh/download/)。

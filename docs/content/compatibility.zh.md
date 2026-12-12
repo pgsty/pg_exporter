@@ -34,7 +34,20 @@ v1.7.0 正式版本通过了完整 race 测试与 Go 1.21 HTTP mux 测试、`gol
 
 ## 指标、仪表盘与告警兼容性 {#metric-compatibility}
 
-升级 Exporter 和升级 PostgreSQL 大版本，可能改变指标契约的不同部分。以下对照以 [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config)、[`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config)、[`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config)、[`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config) 与 [`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config) 标签中的内置 SQL 采集器为准，包含各列的 `rename` 映射；列出的是实际导出的指标名，不只是 PostgreSQL 视图列名或 YAML 文件名。自定义采集器与业务告警规则仍需单独检查。
+升级 Exporter 和升级 PostgreSQL 大版本，可能改变指标契约的不同部分。以下对照以 [`v1.4.1`](https://github.com/pgsty/pg_exporter/tree/v1.4.1/config)、[`v1.5.0`](https://github.com/pgsty/pg_exporter/tree/v1.5.0/config)、[`v1.6.0`](https://github.com/pgsty/pg_exporter/tree/v1.6.0/config)、[`v1.6.1`](https://github.com/pgsty/pg_exporter/tree/v1.6.1/config)、[`v1.7.0`](https://github.com/pgsty/pg_exporter/tree/v1.7.0/config)、[`v1.7.2`](https://github.com/pgsty/pg_exporter/tree/v1.7.2/config) 与 [`v1.8.0`](https://github.com/pgsty/pg_exporter/tree/v1.8.0/config) 标签中的内置 SQL 采集器为准，包含各列的 `rename` 映射；列出的是实际导出的指标名，不只是 PostgreSQL 视图列名或 YAML 文件名。自定义采集器与业务告警规则仍需单独检查。
+
+### Exporter v1.7.2 → v1.8.0 {#exporter-180-metrics}
+
+升级程序和更新采集器配置可以分步进行。新旧程序都能读取两版 YAML。使用软件包、本地模板或挂载文件时，请确认服务实际加载了新版 SQL。
+
+| 变化 | 升级时检查 |
+|---|---|
+| `pg_lag` 无法确认流复制时返回 `NaN` | 对预期持续流复制的备库，另行检查 [WAL 接收器状态和样本缺失](#missing-metric-alerts)。普通阈值无法匹配 `NaN`。 |
+| `pg_meta_info` 的 `primary_conninfo` 固定为 `N/A` | 更新使用旧标签值的筛选条件。历史时序仍保留原值。 |
+| `pg_seq_last_value` 改为 Gauge | 检查使用 `rate()` 或 `increase()` 的面板。直接读取序列位置，计算净变化时可用 `delta()`。 |
+| `pg_wait_count` 排除执行采集 SQL 的连接 | 组内没有其他连接时，该组不再产生样本。 |
+
+程序升级后，过期的主备角色快照会返回 `503 unknown`。默认有效期为 2.1 秒。检查负载均衡器对 [HTTP 健康状态](/zh/api/#get-up) 的处理。[v1.8.0 升级说明](/zh/release/v1.8.0/#upgrade)
 
 ### Exporter v1.7.1 → v1.7.2 {#go-1275}
 
@@ -42,7 +55,7 @@ v1.7.2 的程序使用 Go 1.27.5 构建。默认和 PostgreSQL 9.x 采集器配�
 
 ### Exporter v1.7.0 → v1.7.1 {#shared-scrapes}
 
-v1.7.1 二进制（`2681679`）已以普通监控角色在 PostgreSQL 9.1–9.6 和 10–19 共 16 个版本上通过主库、流复制备库及自动发现检查。指标名、标签键与指标类型沿用 v1.7.0。
+v1.7.1 发布标签指向 `4a5d241`。发布前以 `2681679` 构建的程序使用普通监控角色在 PostgreSQL 9.1–9.6 和 10–19 共 16 个版本上通过主库、流复制备库及自动发现检查。指标名、标签键与指标类型沿用 v1.7.0。
 
 采集期间到达的指标请求共享一轮采集。每个 exporter 最多接纳 32 个 HTTP 请求，包含仍在写回的请求。`promhttp_metric_handler_requests_total` 按状态码统计 HTTP 响应，`pg_exporter_scrape_total_count` 统计实际采集轮次。v1.6.0 至 v1.7.0 的已发布软件包均有两个请求名额。[采集生命周期](/zh/design/scrape-lifetime/#shared-scrapes)
 
@@ -233,7 +246,7 @@ unless on (job, instance) (pg_recv_state{job="pg-stream"} == 0)
 
 ### 大版本升级后的 pg_stat_statements {#pg-stat-statements}
 
-`pg_query` 在 exporter **主连接数据库**执行一次。`extension:pg_stat_statements` 只检查该库是否已安装扩展。服务器版本决定 SQL 分支，库内扩展定义决定函数能返回哪些列。只在自动发现的子库安装扩展不会启用此采集器。
+`pg_query` 只在导出器的主连接数据库执行一次。`extension:pg_stat_statements` 只检查该库是否已安装扩展。服务器版本决定 SQL 分支，库内扩展定义决定函数能返回哪些列。只在自动发现的子库安装扩展不会启用此采集器。
 
 | PostgreSQL | 采集器 | 对应上游接口 | 关键字段 |
 |---|---|---|---|

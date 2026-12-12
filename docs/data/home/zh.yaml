@@ -13,7 +13,7 @@ hero:
   eyebrow: PostgreSQL + PgBouncer → Prometheus
   title: PG Exporter
   desc: '将 PostgreSQL 与 PgBouncer 指标导出到 Prometheus。用 YAML 和 SQL 定义采集器，PG Exporter 根据目标版本、角色与已安装的扩展选择查询。'
-  note: v1.7.2 · 462 个指标定义
+  note: v1.8.0 · 462 个指标定义
   actions:
     - label: 下载安装
       url: download/

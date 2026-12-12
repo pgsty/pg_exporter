@@ -69,6 +69,8 @@ Stop the conflicting service or choose another `--web.listen-address`.
 
 ## `pg_up` Is 0 or `/up` Returns 503 {#pg_up-is-0-or-up-returns-503}
 
+Use `curl -i http://127.0.0.1:9630/up` to read the response body. In v1.8.0, `503 unknown` means there is no current health observation. If the previous role was healthy, check for a stalled probe or a delayed connection. The default [snapshot lifetime](/api/#get-up) is 2.1 seconds. A new `/metrics` scrape does not refresh it.
+
 For the packaged service, add `--log.level=debug` to `PG_EXPORTER_OPTS` in `/etc/default/pg_exporter`, then restart the service. This preserves its user and connection settings:
 
 ```bash
@@ -137,7 +139,7 @@ Common causes include:
 
 Run the collector SQL manually as the monitoring user in the same database. Preserve the result column names exactly, including zero-row result schemas.
 
-If you replaced a database under the same name, check which connection produces the metric. In v1.7.1 the first successful precheck on the replacement refreshes its table samples. Cluster-wide collectors running on the primary connection, such as `pg_size`, still report their last observation until their own TTL expires. [Database replacement](/design/target-state-contracts/#database-replacement)
+If you replaced a database under the same name, check which connection produces the metric. Since v1.7.1, the first successful precheck on the replacement refreshes its table samples. Cluster-wide collectors running on the primary connection, such as `pg_size`, still report their last observation until their own TTL expires. [Database replacement](/design/target-state-contracts/#database-replacement)
 
 ### Missing `pg_query` samples or only monitoring queries {#pg-query}
 
@@ -182,14 +184,14 @@ If an upgrade is needed, have the administrator check the upgrade path and depen
 
 For an HTTP 503 from `/metrics`, use `curl -i` to read the response body. Since v1.6.0, the handler returns one of two messages when the connection still permits a response.
 
-- `exporter busy; retry later` means every HTTP request slot is occupied. Versions v1.6.0 through v1.7.0 have two slots. Version 1.7.1 admits 32. Check how many scrapers arrive together and whether clients are slow to finish reading.
+- `exporter busy; retry later` means every HTTP request slot is occupied. Versions v1.6.0 through v1.7.0 have two slots. From v1.7.1 onward, each exporter admits 32. Check how many scrapers arrive together and whether clients are slow to finish reading.
 - `scrape canceled or timed out` means the request was canceled or its collection budget expired. The default is 30 seconds, shortened by a positive, finite `X-Prometheus-Scrape-Timeout-Seconds` value. In the shared implementation a client can also see this response if it joins a pass close to its 30-second deadline. One reader timing out leaves the pass running for the others.
 
 When a pass is interrupted, the exporter stops starting collectors and databases and cancels prechecks and unbounded SQL (negative timeout). A collector already running with a positive timeout finishes its predicates and main SQL under its own deadline and caches the result. An interrupted scrape returns 503 if the connection still permits a response. Driver and network delays can extend elapsed time. Use the DSN `connect_timeout` for connection handshakes.
 
 An interrupted pass does not increment `pg_exporter_scrape_error_count` or `pg_exporter_server_scrape_error_count`; its summary log is INFO `interrupted`. Query errors and fatal-query ERROR logs remain observable. A real failure coinciding with a pass interruption can therefore be omitted from these two pass counters. In a completed pass, connection/precheck failures and fatal query failures, including their own timeouts, retain their error accounting. Non-fatal failures remain query-level errors.
 
-If a size or bloat collector disappears after a timeout, check `pg_exporter_query_cache_ttl` and the query’s `error` column in `/stat`. Each pass that sees the error increments this count, including those that skip SQL during the cooldown. In v1.7.1, a result TTL above 10 s gives the next pass one immediate retry. Repeated failures back off, and the TTL gauge shows the remaining delay observed on the last pass. Through v1.7.0 an error lasts the entire configured TTL. [Failure retry policy](/design/scrape-lifetime/#failure-retry)
+If a size or bloat collector disappears after a timeout, check `pg_exporter_query_cache_ttl` and the query’s `error` column in `/stat`. Each pass that sees the error increments this count, including those that skip SQL during the cooldown. Since v1.7.1, a result TTL above 10 s gives the next pass one immediate retry. Repeated failures back off, and the TTL gauge shows the remaining delay observed on the last pass. Through v1.7.0 an error lasts the entire configured TTL. [Failure retry policy](/design/scrape-lifetime/#failure-retry)
 
 A negative-timeout fatal collector interrupted by the scrape caches its error for the full result TTL. Subsequent passes can report `pg_up 0` until it refreshes successfully. Use a positive timeout for fatal collectors.
 

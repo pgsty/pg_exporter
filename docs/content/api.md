@@ -56,7 +56,7 @@ A database failure can still produce HTTP 200 with `pg_up 0`. Check the metrics 
 
 Versions v1.6.0 through v1.7.0 admit two concurrent metrics requests per exporter. Each request runs its own collection pass. The default request budget is 30 seconds. A shorter positive, finite `X-Prometheus-Scrape-Timeout-Seconds` header sets the budget for that request.
 
-In **v1.7.1**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
+Starting with **v1.7.1**, up to 32 requests can wait, encode or write responses. Requests that overlap collection share one database pass. Each client keeps its own deadline, metric-name filter, response format and compression. A request arriving after collection finishes starts a fresh pass, even while older responses are being written. The shared pass stops when its last reader leaves or 30 seconds elapse from its start. HTTP counters count individual requests and the exporter scrape counter counts collection passes.
 
 Since v1.7.0, the exporter scrapes the main database first, then up to four discovered databases concurrently. If the main metadata query times out or lacks a catalog privilege, the response can contain both `pg_up 0` and fresh samples from previously discovered databases. If the precheck fails to dial the shared endpoint or PostgreSQL cannot accept connections (`57P03`), the exporter skips those databases for the pass.
 
@@ -107,7 +107,7 @@ During interruption, `pg_up` preserves the previous main-target availability, or
 
 After initialization, only the once-per-second background health probe updates the HTTP health snapshot. Slow collection does not hold the probe lock, and completing a scrape cannot overwrite a newer probe result. HTTP health requests read the snapshot without executing SQL. `pg_up` and `pg_in_recovery` remain scrape metrics: a fatal collector can make `pg_up` zero while `/up` still returns 200 for a reachable database. The main PostgreSQL pool allows three connections, PgBouncer two, and each discovered database one.
 
-**Unreleased changes after v1.7.2.** A successful probe must finish before the effective `--connect-timeout` (100 ms by default) to refresh the role. The snapshot expires two seconds plus that timeout after its last publication (2.1 seconds by default). At expiry, `/up`, `/primary`, `/replica` and their aliases return `503 unknown` until a new observation is published. v1.7.2 continues serving the previous snapshot. [Probe expiry](/design/target-state-contracts/#probe-expiry)
+**Since v1.8.0.** A successful probe must finish before the effective `--connect-timeout` (100 ms by default) to refresh the role. The snapshot expires two seconds plus that timeout after its last publication (2.1 seconds by default). At expiry, `/up`, `/primary`, `/replica` and their aliases return `503 unknown` until a new observation is published. In this situation v1.7.2 continues serving the previous snapshot. [Probe expiry](/design/target-state-contracts/#probe-expiry)
 
 | State in response body | HTTP status | Meaning |
 |:---|:---|:---|
@@ -185,7 +185,7 @@ Use `/read` to send read traffic to either role. In Pigsty’s default services,
 
 ## Operational Endpoints {#operational-endpoints}
 
-**Unreleased changes after v1.7.2.** Startup and reload reject collector outputs that reuse built-in names such as `pg_up` for the selected mode. A rejected reload keeps the current plan and caches. The reserved names follow `--namespace` and are available with `--disable-intro`. A multi-statement query takes samples from its first result set, but a failure while closing the remaining results fails the collector. With the result cache disabled, `pg_exporter_query_cache_ttl` reports zero. Both `/explain` and `--dry-run` write `timeout: -1` for a disabled query deadline. [Collector results](/design/collector-results/#publication)
+**Since v1.8.0.** Startup and reload reject collector outputs that reuse built-in names such as `pg_up` for the selected mode. A rejected reload keeps the current plan and caches. The reserved names follow `--namespace` and are available with `--disable-intro`. A multi-statement query takes samples from its first result set, but a failure while closing the remaining results fails the collector. With the result cache disabled, `pg_exporter_query_cache_ttl` reports zero. Both `/explain` and `--dry-run` write `timeout: -1` for a disabled query deadline. [Collector results](/design/collector-results/#publication)
 
 ### GET /reload / POST /reload {#get-reload--post-reload}
 

@@ -28,7 +28,7 @@ The user manuals describe the **v{{< param version >}}** source. The separate `s
 
 ## Toolchain {#toolchain}
 
-Building v1.7.2 from source requires **Go 1.27.5** or later.
+Building v1.8.0 from source requires **Go 1.27.5** or later.
 
 ```bash
 git clone --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git

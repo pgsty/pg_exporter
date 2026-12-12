@@ -5,14 +5,14 @@ date: "2026-10-22T00:00:00+08:00"
 lastmod: "2026-12-12T00:00:00+08:00"
 authors: [Vonng]
 description: "Minimal corrections to subscription identity, receiver states, origin permissions, and relation counts"
-summary: "v1.5.0 corrected subscription identity and receiver states. A subsequent development change marks local lag as unknown when a standby cannot confirm streaming."
+summary: "v1.5.0 corrected subscription identity and receiver states. In v1.8.0, standby lag is unknown when the receiver cannot confirm streaming."
 categories: [design]
 tags: [Design, PostgreSQL, Compatibility, Prometheus]
 ---
 
 ## Local lag on a standby {#replica-lag}
 
-> **Implemented but unreleased.** Decided and verified on 2026-12-12 for both copies of `0110-pg.yml` in the working tree based on `main` at `9d6816c`. The change is absent from v1.7.2. Merge, tagging, packaging, deployment and production verification remain pending.
+> **Shipped in [v1.8.0](/release/v1.8.0/).** Decided and verified on 2026-12-12. The implementation landed on `main` at `c105e17`. The release tag points to `3149aaa`. Binary archives, RPMs, DEBs and container images are published. Production deployment and live traffic verification remain outside this scope.
 
 After a disconnect, a standby can finish replaying all the WAL it received. Its two local positions then match even as the upstream keeps writing. A primary still reports `pg_lag` as zero. A standby estimates lag only when the receiver visibly reports `streaming`. Matching receive and replay positions give zero. Otherwise the estimate is the age in seconds of the last replayed transaction timestamp. Unknown receiver state produces SQL NULL, which the existing Gauge conversion exports as NaN. PostgreSQL 9.1–9.5 lack receiver statistics and 9.6 hides the state from ordinary users, so those standbys report NaN in these cases.
 

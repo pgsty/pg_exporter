@@ -35,7 +35,7 @@ RPM 用 `sudo dnf install ./<package>.rpm` 安装，DEB 用 `sudo apt install ./
 
 | 安装来源 | 服务单元或程序 | 配置 |
 |:---|:---|:---|
-| GitHub RPM / DEB（`1.7.2-1`） | RPM 为 `/usr/lib/systemd/system/pg_exporter.service`<br>DEB 为 `/lib/systemd/system/pg_exporter.service` | 两份配置文件均为 `0700 prometheus:prometheus`。 |
+| GitHub RPM / DEB（`1.8.0-1`） | RPM 为 `/usr/lib/systemd/system/pg_exporter.service`<br>DEB 为 `/lib/systemd/system/pg_exporter.service` | 两份配置文件均为 `0700 prometheus:prometheus`。 |
 | `pigsty-infra` RPM / DEB（`1.6.1-1PGSTY`） | 两者均为 `/usr/lib/systemd/system/pg_exporter.service` | 两份文件的权限均为 `0640`。YAML 属于 `root:prometheus`，环境文件属于 `root:root`。 |
 | 发布压缩包 | 根目录下的 `pg_exporter`（Windows 为 `pg_exporter.exe`） | 根目录含 `pg_exporter.yml` 和 `LICENSE`，另附 `package/pg_exporter.default` 和 `package/pg_exporter.service` 两个模板。 |
 | 容器镜像 | `/bin/pg_exporter`，默认以 root 运行 | 自定义采集器可只读挂载到 `/etc/pg_exporter.yml`。通过容器环境变量传入运行设置。 |
@@ -126,7 +126,7 @@ curl -fSL https://raw.githubusercontent.com/pgsty/pg_exporter/v{{< download-vers
 pg_exporter --config=pg_exporter-legacy.yml --url='postgres://monitor@localhost:5432/postgres'
 ```
 
-v1.7.1 的 legacy 配置包含 PostgreSQL 9.1–9.3 和 9.6 的备库修复。[PostgreSQL 9.x 兼容性](/zh/compatibility/#shared-scrapes)
+v1.8.0 的 legacy 配置保留了 v1.7.1 的备库修复。普通监控账号在 PG9.x 备库上读到的[复制延迟](/zh/collectors/#replica-lag)为 `NaN`。[PostgreSQL 9.x 兼容性](/zh/compatibility/#shared-scrapes)
 
 v1.2.0 至 v1.6.0 源码标签中的 legacy 表大小查询在 PostgreSQL 9.1 上遇到没有 TOAST 存储的表时，可能报 `could not open relation with OID 0`，导致该采集器的 `pg_table_size_*` 样本整组缺失。v1.6.1 已修复该问题，v1.7.0 的 `legacy/pg_exporter.yml` 进一步包含 OID 消歧、系统统计视图权限重写与 PgBouncer 1.26+ 登录统计分支。二进制压缩包和 RPM／DEB 只附带面向 PostgreSQL 10+ 的默认配置。
 

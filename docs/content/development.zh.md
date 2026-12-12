@@ -28,7 +28,7 @@ PG Exporter 将 SQL 和指标定义放在 YAML 中，由 Go 运行时加载定�
 
 ## 工具链 {#toolchain}
 
-从源码构建 v1.7.2 需要 **Go 1.27.5** 或更高版本。
+从源码构建 v1.8.0 需要 **Go 1.27.5** 或更高版本。
 
 ```bash
 git clone --branch v{{< download-version >}} https://github.com/pgsty/pg_exporter.git

@@ -17,7 +17,7 @@ A collector is a SQL query with a YAML definition. The definition tells the expo
 
 The exporter selects queries for the PostgreSQL version, role, and installed extensions. For example, PostgreSQL 17 moved checkpoint statistics from `pg_stat_bgwriter` to `pg_stat_checkpointer`. The same collector configuration reads the appropriate view on PostgreSQL 16 and 17.
 
-In v1.7.1, overlapping `/metrics` requests share a collection pass. Each pass checks the target, including its database OID. Replacing a database under the same name rebuilds its collectors before they run. On the same database, eligible collectors reuse cached results until their TTL expires. Auto-discovery applies these rules to the other databases in the instance.
+Since v1.7.1, overlapping `/metrics` requests share a collection pass. Each pass checks the target, including its database OID. Replacing a database under the same name rebuilds its collectors before they run. On the same database, eligible collectors reuse cached results until their TTL expires. Auto-discovery applies these rules to the other databases in the instance.
 
 The exporter provides the HTTP endpoint. Prometheus stores the history; Grafana or another dashboard tool displays it.
 
