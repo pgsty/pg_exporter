@@ -329,6 +329,7 @@ params:
   offline_search_max_results: 10
 
   ui:
+    version_banner: all
     compare: true
     preset: paper
     preset_menu: [paper, slate, github, ink, news, terminal]
