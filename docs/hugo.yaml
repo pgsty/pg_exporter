@@ -329,6 +329,7 @@ params:
   offline_search_max_results: 10
 
   ui:
+    language_suggest: false
     version_banner: all
     compare: true
     preset: paper
