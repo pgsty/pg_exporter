@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // With another result set available, database/sql leaves Close to the caller.
@@ -356,7 +357,7 @@ func TestCollectorPredicateErrorDoesNotReportSkipped(t *testing.T) {
 	}
 }
 
-func TestCollectorDescribeOrderAndConcurrentGetters(t *testing.T) {
+func TestCollectorDescriptorsAndConcurrentGetters(t *testing.T) {
 	q := makeTestQuery("det_desc", []string{"datname"}, map[string]*Column{
 		"zeta":  {Name: "zeta", Usage: GAUGE, Desc: "z"},
 		"alpha": {Name: "alpha", Usage: HISTOGRAM, Bucket: []float64{1}, Desc: "a"},
@@ -367,27 +368,35 @@ func TestCollectorDescribeOrderAndConcurrentGetters(t *testing.T) {
 	}, nil)
 	c.Server.DisableCache = true
 
+	// A pedantic gather checks that collected samples match the registered
+	// descriptors. Desc.String is a debug representation owned by the client.
+	want := map[string]dto.MetricType{
+		"det_desc_zeta":         dto.MetricType_GAUGE,
+		"det_desc_alpha_bucket": dto.MetricType_GAUGE,
+		"det_desc_alpha_count":  dto.MetricType_GAUGE,
+		"det_desc_alpha_sum":    dto.MetricType_GAUGE,
+		"det_desc_beta":         dto.MetricType_COUNTER,
+	}
 	descCh := make(chan *prometheus.Desc, 8)
 	c.Describe(descCh)
-	close(descCh)
-	var names []string
-	for d := range descCh {
-		names = append(names, d.String())
+	if len(descCh) != len(want) {
+		t.Fatalf("Describe emitted %d descriptors, want %d", len(descCh), len(want))
 	}
-	wantSubstrings := []string{
-		`fqName: "det_desc_zeta"`,
-		`fqName: "det_desc_alpha_bucket"`,
-		`fqName: "det_desc_alpha_count"`,
-		`fqName: "det_desc_alpha_sum"`,
-		`fqName: "det_desc_beta"`,
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(c)
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(names) != len(wantSubstrings) {
-		t.Fatalf("Describe emitted %d descriptors, want %d", len(names), len(wantSubstrings))
-	}
-	for i, want := range wantSubstrings {
-		if !strings.Contains(names[i], want) {
-			t.Fatalf("descriptor[%d] = %s, want %s", i, names[i], want)
+	for _, family := range families {
+		name := family.GetName()
+		if typ, ok := want[name]; !ok || typ != family.GetType() {
+			t.Errorf("unexpected metric family %s (%s)", name, family.GetType())
 		}
+		delete(want, name)
+	}
+	if len(want) > 0 {
+		t.Errorf("missing metric families: %v", want)
 	}
 
 	var wg sync.WaitGroup

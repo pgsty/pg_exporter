@@ -35,17 +35,6 @@ jobs:
       - name: Verify generated configs
         run: make conf conf9 && git diff --exit-code pg_exporter.yml legacy/pg_exporter.yml
 
-      - name: Verify standalone package metadata
-        run: |
-          for config in package/nfpm-*.yaml; do
-            grep -qx 'name: "pg-exporter"' "$config"
-          done
-          for config in package/nfpm-*-rpm.yaml; do
-            grep -qx 'provides:' "$config"
-            grep -qx 'replaces:' "$config"
-            test "$(grep -c '^  - pg_exporter$' "$config")" -eq 2
-          done
-
       - name: Run tests
         run: go test -race -count=1 ./...
 

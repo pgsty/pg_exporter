@@ -4,126 +4,169 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/alecthomas/kingpin/v2"
+	"go.yaml.in/yaml/v4"
 )
 
-func TestNormalizeKingpinBoolEqualsArgs_Long(t *testing.T) {
-	app := kingpin.New("test", "")
-	app.Flag("auto-discovery", "").Short('a').Default("true").Bool()
-	app.Flag("disable-cache", "").Short('C').Default("false").Bool()
-	app.Flag("log.level", "").Default("info").String()
-
-	tests := []struct {
-		in   []string
-		want []string
-	}{
-		{[]string{"--auto-discovery=false"}, []string{"--no-auto-discovery"}},
-		{[]string{"--auto-discovery=true"}, []string{"--auto-discovery"}},
-		{[]string{"--disable-cache=false"}, []string{"--no-disable-cache"}},
-		{[]string{"--disable-cache=true"}, []string{"--disable-cache"}},
-		{[]string{"--log.level=debug"}, []string{"--log.level=debug"}},
-		{[]string{"--unknown=false"}, []string{"--unknown=false"}},
-	}
-
-	for _, tt := range tests {
-		if got := normalizeKingpinBoolEqualsArgs(tt.in, app.Model()); !reflect.DeepEqual(got, tt.want) {
-			t.Fatalf("normalize(%v) = %v, want %v", tt.in, got, tt.want)
+func TestNormalizeKingpinBoolEqualsArgs(t *testing.T) {
+	model := newCLIApp(&cliConfig{}, nil).Model()
+	for _, tt := range []struct{ in, want string }{
+		{"--auto-discovery=false", "--no-auto-discovery"},
+		{"--disable-cache=true", "--disable-cache"},
+		{"-a=false", "--no-auto-discovery"},
+		{"-C=true", "-C"},
+		{"-D=false", "--no-dry-run"},
+		{"--log.level=debug", "--log.level=debug"},
+		{"--label=true", "--label=true"},
+		{"-x=false", "-x=false"},
+		{"--unknown=false", "--unknown=false"},
+		{"--fail-fast=invalid", "--fail-fast=invalid"},
+	} {
+		if got := normalizeKingpinBoolEqualsArgs([]string{tt.in}, model); len(got) != 1 || got[0] != tt.want {
+			t.Errorf("normalize(%s) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
 }
 
-func TestNormalizeKingpinBoolEqualsArgs_Short(t *testing.T) {
-	app := kingpin.New("test", "")
-	app.Flag("auto-discovery", "").Short('a').Default("true").Bool()
-	app.Flag("disable-cache", "").Short('C').Default("false").Bool()
-	app.Flag("dry-run", "").Short('D').Default("false").Bool()
-
-	tests := []struct {
-		in   []string
-		want []string
-	}{
-		{[]string{"-a=false"}, []string{"--no-auto-discovery"}},
-		{[]string{"-a=true"}, []string{"-a"}},
-		{[]string{"-C=false"}, []string{"--no-disable-cache"}},
-		{[]string{"-C=true"}, []string{"-C"}},
-		{[]string{"-D=false"}, []string{"--no-dry-run"}},
-		{[]string{"-D=true"}, []string{"-D"}},
-		{[]string{"-x=false"}, []string{"-x=false"}},
-	}
-
-	for _, tt := range tests {
-		if got := normalizeKingpinBoolEqualsArgs(tt.in, app.Model()); !reflect.DeepEqual(got, tt.want) {
-			t.Fatalf("normalize(%v) = %v, want %v", tt.in, got, tt.want)
-		}
-	}
-}
-
-// cliEnvVars lists every environment variable the CLI or kingpin help formatting
-// reads or clears.
-var cliEnvVars = []string{
-	"COLUMNS",
-	"PG_EXPORTER_URL", "PG_EXPORTER_URL_FILE", "PGURL", "PG_EXPORTER_CONFIG",
-	"PG_EXPORTER_LABEL", "PG_EXPORTER_TAG", "PG_EXPORTER_DISABLE_CACHE",
-	"PG_EXPORTER_DISABLE_INTRO", "PG_EXPORTER_AUTO_DISCOVERY",
-	"PG_EXPORTER_EXCLUDE_DATABASE", "PG_EXPORTER_INCLUDE_DATABASE",
-	"PG_EXPORTER_NAMESPACE", "PG_EXPORTER_FAIL_FAST", "PG_EXPORTER_CONNECT_TIMEOUT",
-	"PG_EXPORTER_TELEMETRY_PATH",
-	"PGSYSCONFDIR", "PGLOCALEDIR", "PGREALM", "PGSERVICEFILE", "PGSERVICE",
-}
-
-// isolateCLIEnv unsets every CLI-related environment variable for the test,
-// so results do not depend on the developer shell, and restores the original
-// values afterwards (run() clears libpq variables from the process env).
-func isolateCLIEnv(t *testing.T) {
+func mustParseCLI(t *testing.T, args ...string) *cliConfig {
 	t.Helper()
-	for _, name := range cliEnvVars {
-		t.Setenv(name, "")
-		if err := os.Unsetenv(name); err != nil {
-			t.Fatalf("unset %s: %v", name, err)
+	cfg, code, handled, err := parseCLIArgs(args, nil)
+	if err != nil || handled || code != 0 || cfg == nil {
+		t.Fatalf("parseCLIArgs(%q): code=%d handled=%v err=%v", args, code, handled, err)
+	}
+	return cfg
+}
+
+func TestParseCLIArgsDefaults(t *testing.T) {
+	cfg := mustParseCLI(t)
+	if cfg.pgURL != "" || cfg.configPath != "" || cfg.constLabels != "" || cfg.serverTags != "" || cfg.exporterNamespace != "" {
+		t.Errorf("unexpected target or label defaults before resolution: %+v", cfg)
+	}
+	if cfg.includeDatabase != "" || cfg.excludeDatabase != "template0,template1,postgres" || !cfg.autoDiscovery ||
+		cfg.connectTimeout != 100 || cfg.disableCache || cfg.disableIntro || cfg.failFast {
+		t.Errorf("unexpected collection defaults: %+v", cfg)
+	}
+	if cfg.dryRun || cfg.explainOnly || cfg.logLevel != "info" || cfg.logFormat != "logfmt" || cfg.metricPath != "/metrics" {
+		t.Errorf("unexpected mode, logging or metrics defaults: %+v", cfg)
+	}
+	if got := *cfg.webConfig.WebListenAddresses; !slices.Equal(got, []string{":9630"}) {
+		t.Errorf("default listen addresses = %q, want [:9630]", got)
+	}
+	if *cfg.webConfig.WebSystemdSocket {
+		t.Error("systemd socket activation enabled by default")
+	}
+}
+
+func TestCLIShortFlags(t *testing.T) {
+	// Check the bindings individually so a swap of two boolean aliases is
+	// visible even when both flags would otherwise be set in the same test.
+	app := newCLIApp(&cliConfig{}, nil)
+	for name, short := range map[string]rune{
+		"url": 'u', "config": 'c', "label": 'l', "tag": 't',
+		"disable-cache": 'C', "disable-intro": 'm', "auto-discovery": 'a',
+		"exclude-database": 'x', "include-database": 'i', "namespace": 'n',
+		"fail-fast": 'f', "connect-timeout": 'T', "web.telemetry-path": 'P',
+		"dry-run": 'D', "explain": 'E', "help": 'h',
+	} {
+		if flag := app.GetFlag(name); flag == nil || flag.Model().Short != short {
+			t.Errorf("expected -%c as an alias for --%s", short, name)
 		}
 	}
 }
 
-func TestParseCLIArgsDefaultsFlagsAndEnv(t *testing.T) {
-	isolateCLIEnv(t)
+func TestParseCLIArgsFlagsAndEnv(t *testing.T) {
 	t.Setenv("PG_EXPORTER_LABEL", "env=prod")
 	t.Setenv("PG_EXPORTER_TAG", "cluster,primary")
 	t.Setenv("PG_EXPORTER_CONNECT_TIMEOUT", "250")
-	t.Setenv("PG_EXPORTER_AUTO_DISCOVERY", "true")
+	t.Setenv("PG_EXPORTER_AUTO_DISCOVERY", "false")
+	t.Setenv("PG_EXPORTER_DISABLE_CACHE", "true")
+	t.Setenv("PG_EXPORTER_DISABLE_INTRO", "true")
+	t.Setenv("PG_EXPORTER_EXCLUDE_DATABASE", "test")
+	t.Setenv("PG_EXPORTER_INCLUDE_DATABASE", "prod")
+	t.Setenv("PG_EXPORTER_NAMESPACE", "app")
+	t.Setenv("PG_EXPORTER_FAIL_FAST", "true")
+	t.Setenv("PG_EXPORTER_TELEMETRY_PATH", "/env")
 
-	var out bytes.Buffer
-	cfg, exitCode, handled, err := parseCLIArgs([]string{
-		"--url=postgresql://u:p@localhost:5432/postgres",
-		"--config=/tmp/test.yml",
-		"--auto-discovery=false",
-		"-C=true",
-		"--web.telemetry-path=/custom/metrics",
-		"--log.level=debug",
-		"--log.format=json",
-	}, &out)
-	if err != nil || handled || exitCode != 0 {
-		t.Fatalf("parseCLIArgs failed: cfg=%+v exit=%d handled=%v err=%v", cfg, exitCode, handled, err)
+	env := mustParseCLI(t)
+	if env.autoDiscovery || !env.disableCache || env.metricPath != "/env" {
+		t.Fatalf("unexpected environment defaults: %+v", env)
 	}
+	cfg := mustParseCLI(t,
+		"-u", "postgresql://u:p@localhost:5432/postgres",
+		"-c", "/tmp/test.yml", "--auto-discovery=true", "-C=false",
+		"--web.telemetry-path=/custom/metrics", "--log.level=debug", "--log.format=json",
+	)
 	if cfg.pgURL != "postgresql://u:p@localhost:5432/postgres" || cfg.configPath != "/tmp/test.yml" {
 		t.Fatalf("unexpected url/config: %+v", cfg)
 	}
-	if cfg.autoDiscovery || !cfg.disableCache {
-		t.Fatalf("bool equals flags not applied: autoDiscovery=%v disableCache=%v", cfg.autoDiscovery, cfg.disableCache)
+	if !cfg.autoDiscovery || cfg.disableCache {
+		t.Fatalf("boolean flags did not override the environment: autoDiscovery=%v disableCache=%v", cfg.autoDiscovery, cfg.disableCache)
 	}
 	if cfg.constLabels != "env=prod" || cfg.serverTags != "cluster,primary" || cfg.connectTimeout != 250 {
 		t.Fatalf("env defaults not applied: %+v", cfg)
+	}
+	if !cfg.disableIntro || !cfg.failFast || cfg.excludeDatabase != "test" || cfg.includeDatabase != "prod" || cfg.exporterNamespace != "app" {
+		t.Fatalf("collection environment defaults not applied: %+v", cfg)
 	}
 	if cfg.metricPath != "/custom/metrics" || cfg.logLevel != "debug" || cfg.logFormat != "json" {
 		t.Fatalf("flags mismatch: %+v", cfg)
 	}
 }
 
-func TestParseCLIArgsVersionHelpAndUnknownFlag(t *testing.T) {
+func TestParseCLIArgsWebFlags(t *testing.T) {
+	cfg := mustParseCLI(t, "--web.listen-address=:1234", "--web.listen-address=:5678")
+	if got := *cfg.webConfig.WebListenAddresses; !slices.Equal(got, []string{":1234", ":5678"}) {
+		t.Errorf("repeated listen addresses = %q", got)
+	}
+
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"--web.config.file="}, ""},
+		{[]string{"--web.config.file=/etc/pg_exporter/web.yml"}, "/etc/pg_exporter/web.yml"},
+	} {
+		cfg := mustParseCLI(t, tt.args...)
+		if got := *cfg.webConfig.WebConfigFile; got != tt.want {
+			t.Errorf("parseCLIArgs(%q): web.config.file = %q, want %q", tt.args, got, tt.want)
+		}
+	}
+}
+
+// Check the public options independently of Kingpin's quoting, column widths,
+// help prose and wrapping. In particular, an empty default may be unquoted (#118).
+func TestCLIHelp(t *testing.T) {
+	want := strings.Fields("help version url config label tag disable-cache disable-intro auto-discovery " +
+		"exclude-database include-database namespace fail-fast connect-timeout dry-run explain " +
+		"web.listen-address web.config.file web.telemetry-path log.level log.format")
+	options := regexp.MustCompile(`--(?:\[no-\])?([[:alnum:]_.-]+)`)
+	for _, flag := range []string{"--help", "-h"} {
+		var out bytes.Buffer
+		if cfg, code, handled, err := parseCLIArgs([]string{flag}, &out); err != nil || !handled || code != 0 || cfg != nil {
+			t.Fatalf("%s: code=%d handled=%v err=%v", flag, code, handled, err)
+		}
+		shown := make(map[string]bool)
+		for _, match := range options.FindAllStringSubmatch(out.String(), -1) {
+			shown[match[1]] = true
+		}
+		for _, name := range want {
+			if !shown[name] {
+				t.Errorf("%s missing --%s", flag, name)
+			}
+		}
+		if shown["web.systemd-socket"] != (runtime.GOOS == "linux") {
+			t.Errorf("%s: unexpected systemd socket availability on %s", flag, runtime.GOOS)
+		}
+	}
+}
+
+func TestParseCLIArgsVersionAndUnknownFlag(t *testing.T) {
 	var verOut bytes.Buffer
 	cfg, code, handled, err := parseCLIArgs([]string{"--version"}, &verOut)
 	if err != nil || !handled || code != 0 || cfg != nil {
@@ -133,60 +176,15 @@ func TestParseCLIArgsVersionHelpAndUnknownFlag(t *testing.T) {
 		t.Fatalf("--version output missing version: %q", verOut.String())
 	}
 
-	var helpOut bytes.Buffer
-	cfg, code, handled, err = parseCLIArgs([]string{"--help"}, &helpOut)
-	if err != nil || !handled || code != 0 || cfg != nil {
-		t.Fatalf("--help: cfg=%v code=%d handled=%v err=%v", cfg, code, handled, err)
-	}
-	if !strings.Contains(helpOut.String(), "--web.telemetry-path") {
-		t.Fatalf("--help output missing expected flag: %q", helpOut.String())
-	}
-
 	var errOut bytes.Buffer
 	cfg, code, handled, err = parseCLIArgs([]string{"--not-a-real-flag"}, &errOut)
 	if err == nil || handled || code != 1 || cfg != nil {
 		t.Fatalf("unknown flag: cfg=%v code=%d handled=%v err=%v", cfg, code, handled, err)
 	}
-	if !strings.Contains(errOut.String(), "try --help") {
-		t.Fatalf("unknown flag error output unexpected: %q", errOut.String())
-	}
-}
-
-// TestCLIHelpMatchesBaselineGolden pins the --help / -h layout and the parse
-// error prefix to the output of the v1.6.x global kingpin.CommandLine
-// (testdata goldens were captured from a 2571cc3 binary named pg_exporter).
-// kingpinflag registers --web.systemd-socket only on Linux, which also widens
-// the flag column, so Linux has its own golden.
-func TestCLIHelpMatchesBaselineGolden(t *testing.T) {
-	isolateCLIEnv(t)
-	golden := "testdata/cli_help.golden"
-	if runtime.GOOS == "linux" {
-		golden = "testdata/cli_help_linux.golden"
-	}
-	want, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatalf("read %s: %v", golden, err)
-	}
-	progName := filepath.Base(os.Args[0])
-
-	for _, flag := range []string{"--help", "-h"} {
-		var out bytes.Buffer
-		if _, code, handled, err := parseCLIArgs([]string{flag}, &out); err != nil || !handled || code != 0 {
-			t.Fatalf("%s: code=%d handled=%v err=%v", flag, code, handled, err)
+	for _, want := range []string{filepath.Base(os.Args[0]), "--not-a-real-flag", "--help"} {
+		if !strings.Contains(errOut.String(), want) {
+			t.Errorf("unknown flag diagnostic %q missing %q", errOut.String(), want)
 		}
-		got := strings.Replace(out.String(), "usage: "+progName+" ", "usage: pg_exporter ", 1)
-		if got != string(want) {
-			t.Errorf("%s output drifted from %s:\n--- got ---\n%s\n--- want ---\n%s", flag, golden, got, want)
-		}
-	}
-
-	var errOut bytes.Buffer
-	if _, code, _, err := parseCLIArgs([]string{"--not-a-real-flag"}, &errOut); err == nil || code != 1 {
-		t.Fatalf("unknown flag: code=%d err=%v", code, err)
-	}
-	wantErr := progName + ": error: unknown long flag '--not-a-real-flag', try --help\n"
-	if errOut.String() != wantErr {
-		t.Fatalf("unknown flag error = %q, want %q", errOut.String(), wantErr)
 	}
 }
 
@@ -217,17 +215,26 @@ first_query:
 	if err := renderDryRun(cfgPath, &buf); err != nil {
 		t.Fatalf("renderDryRun failed: %v", err)
 	}
-	out := buf.String()
-	iFirst := strings.Index(out, "first_query:")
-	iA := strings.Index(out, "a_query:")
-	iZ := strings.Index(out, "z_query:")
-	if iFirst < 0 || iA < 0 || iZ < 0 || iFirst >= iA || iA >= iZ {
-		t.Fatalf("dry-run order not deterministic (first=%d, a=%d, z=%d):\n%s", iFirst, iA, iZ, out)
+	// YAML mapping keys retain their output order even when quoted.
+	var doc yaml.Node
+	if err := yaml.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		t.Fatalf("expected dry-run to emit a YAML mapping, got %s", buf.String())
+	}
+	var branches []string
+	for i, node := range doc.Content[0].Content {
+		if i%2 == 0 {
+			branches = append(branches, node.Value)
+		}
+	}
+	if !slices.Equal(branches, []string{"first_query", "a_query", "z_query"}) {
+		t.Fatalf("dry-run branch order = %v", branches)
 	}
 }
 
 func TestRunCLIModesAndValidation(t *testing.T) {
-	isolateCLIEnv(t)
 	originLogger := pkgLogger.Load()
 	t.Cleanup(func() { SetLogger(originLogger) })
 
@@ -240,14 +247,14 @@ func TestRunCLIModesAndValidation(t *testing.T) {
 	t.Run("dry-run succeeds", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"--dry-run", "--config=" + cfgPath, "--url=postgresql://u:p@localhost:5432/postgres", "--log.level=error"}, &stdout, &stderr)
-		if code != 0 || !strings.Contains(stdout.String(), "q_demo:") {
-			t.Fatalf("dry-run code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		if q, err := ParseQuery(stdout.String()); code != 0 || err != nil || q.Branch != "q_demo" {
+			t.Fatalf("dry-run code=%d parse=%v stdout=%q stderr=%q", code, err, stdout.String(), stderr.String())
 		}
 	})
 
 	t.Run("dry-run missing config returns 1", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		code := run([]string{"--dry-run", "--config=/nonexistent/pg_exporter.yml", "--log.level=error"}, &stdout, &stderr)
+		code := run([]string{"--dry-run", "--config=" + filepath.Join(t.TempDir(), "missing.yml"), "--log.level=error"}, &stdout, &stderr)
 		if code != 1 {
 			t.Fatalf("dry-run missing config code=%d, want 1", code)
 		}
@@ -286,8 +293,8 @@ func TestRunCLIModesAndValidation(t *testing.T) {
 			"--connect-timeout=10",
 			"--log.level=error",
 		}, &stdout, &stderr)
-		if code != 0 || !strings.Contains(stdout.String(), "q_demo:") {
-			t.Fatalf("explain code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+		if q, err := ParseQuery(stdout.String()); code != 0 || err != nil || q.Branch != "q_demo" {
+			t.Fatalf("explain code=%d parse=%v stdout=%q stderr=%q", code, err, stdout.String(), stderr.String())
 		}
 	})
 }

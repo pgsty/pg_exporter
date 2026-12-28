@@ -301,19 +301,20 @@ func TestMetricsCancellationKeepsFailureTTL(t *testing.T) {
 		t.Fatal("unrelated caches were cleared")
 	}
 	for range 6 {
-		w = scrape()
-		if w.Code != 200 || strings.Contains(w.Body.String(), "slow_value") || !strings.Contains(w.Body.String(), "front_value 7") || !strings.Contains(w.Body.String(), "tail_value 7") || !strings.Contains(w.Body.String(), "other_metric") {
-			t.Fatalf("failure cache did not isolate the canceled collector: %d %s", w.Code, w.Body.String())
+		metrics := readMetrics(t, scrape())
+		if metrics["slow_value"] != nil {
+			t.Fatal("canceled collector published a sample during failure TTL")
 		}
+		requireSample(t, metrics, "front_value", nil, 7)
+		requireSample(t, metrics, "tail_value", nil, 7)
+		requireSample(t, metrics, "other_metric", nil, 0)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("canceled SQL repeated within TTL: %d calls", calls.Load())
 	}
 	slow.Store(false)
 	failed.lastScrape = time.Now().Add(-2 * time.Minute)
-	if w = scrape(); w.Code != 200 || !strings.Contains(w.Body.String(), "slow_value 7") {
-		t.Fatalf("retry after TTL: %d %s", w.Code, w.Body.String())
-	}
+	requireSample(t, readMetrics(t, scrape()), "slow_value", nil, 7)
 	if calls.Load() != 3 {
 		t.Fatal(calls.Load())
 	}
@@ -365,12 +366,12 @@ func TestClientCancelLetsBoundedRefreshFinish(t *testing.T) {
 
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
-	body := w.Body.String()
-	for _, want := range []string{"pg_up 1", "fatal_value 7", "other_value 7", "pg_exporter_scrape_error_count 0", `pg_exporter_server_scrape_error_count{datname="postgres"} 0`} {
-		if w.Code != 200 || !strings.Contains(body, want) {
-			t.Fatalf("next scraper: HTTP %d, missing %q in\n%s", w.Code, want, body)
-		}
-	}
+	metrics := readMetrics(t, w)
+	requireSample(t, metrics, "pg_up", nil, 1)
+	requireSample(t, metrics, "fatal_value", nil, 7)
+	requireSample(t, metrics, "other_value", nil, 7)
+	requireSample(t, metrics, "pg_exporter_scrape_error_count", nil, 0)
+	requireSample(t, metrics, "pg_exporter_server_scrape_error_count", map[string]string{"datname": "postgres"}, 0)
 	if calls.Load() != 1 {
 		t.Fatalf("completed refresh repeated within TTL: %d calls", calls.Load())
 	}
@@ -486,8 +487,9 @@ func TestSlowMetricsResponseReleasesCollectionLock(t *testing.T) {
 	}
 	second := httptest.NewRecorder()
 	h.ServeHTTP(second, httptest.NewRequest("GET", "/metrics", nil))
-	if second.Code != 200 || !strings.Contains(second.Body.String(), "reloaded_value 2\n") || calls.Load() != 2 {
-		t.Fatalf("post-reload scrape: HTTP %d, SQL=%d: %s", second.Code, calls.Load(), second.Body)
+	requireSample(t, readMetrics(t, second), "reloaded_value", nil, 2)
+	if calls.Load() != 2 {
+		t.Fatalf("post-reload SQL calls = %d, want 2", calls.Load())
 	}
 }
 

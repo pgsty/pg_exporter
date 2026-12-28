@@ -62,6 +62,19 @@ if [[ "$ready" != true ]]; then
   exit 1
 fi
 
+# Distinguish exporter startup failures caused by certificate verification
+# from Docker failures, timeouts and bad flags. The positive controls below
+# isolate the trust root and hostname without pinning Go's error sentences.
+expect_certificate_failure() {
+  local status=0
+  docker run "$@" >"$work/rejected.log" 2>&1 || status=$?
+  if [[ "$status" != 2 ]] || ! grep -q 'x509:' "$work/rejected.log"; then
+    echo "Expected a certificate rejection (exit 2), got exit $status: $*" >&2
+    cat "$work/rejected.log" >&2
+    exit 1
+  fi
+}
+
 for image in "$@"; do
   echo "Verifying $image"
   platform=$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")
@@ -86,15 +99,8 @@ for image in "$@"; do
     args=(--fail-fast --no-auto-discovery --connect-timeout=5000 --explain)
 
     # The generated private CA must not be trusted by the unmodified image.
-    if docker run --rm --platform "$platform" --network "$network" \
-      "$image" "${args[@]}" --url "$url" >"$work/untrusted.log" 2>&1; then
-      echo "$image accepted an untrusted CA ($mode)" >&2
-      exit 1
-    fi
-    if ! grep -q 'certificate signed by unknown authority' "$work/untrusted.log"; then
-      cat "$work/untrusted.log" >&2
-      exit 1
-    fi
+    expect_certificate_failure --rm --platform "$platform" --network "$network" \
+      "$image" "${args[@]}" --url "$url"
 
     # An explicit private CA remains supported.
     if ! docker run --rm --platform "$platform" --network "$network" \
@@ -114,16 +120,13 @@ for image in "$@"; do
     fi
   done
 
-  if docker run --rm --platform "$platform" --network "$network" \
+  # The alias must be reachable with the same trusted chain. Changing only
+  # the verification mode then isolates the hostname check.
+  alias_url='postgres://postgres@wrong-host:5432/postgres?sslrootcert=/test-ca.crt'
+  docker run --rm --platform "$platform" --network "$network" \
     -v "$work/tls/ca.crt:/test-ca.crt:ro" "$image" "${args[@]}" \
-    --url 'postgres://postgres@wrong-host:5432/postgres?sslmode=verify-full&sslrootcert=/test-ca.crt' \
-    >"$work/hostname.log" 2>&1; then
-    echo "$image accepted a mismatched hostname" >&2
-    exit 1
-  fi
-  if ! grep -q 'certificate is valid for pg-tls, not wrong-host' "$work/hostname.log"; then
-    cat "$work/hostname.log" >&2
-    exit 1
-  fi
+    --url "$alias_url&sslmode=verify-ca" >"$work/alias.log" 2>&1 || { cat "$work/alias.log" >&2; exit 1; }
+  expect_certificate_failure --rm --platform "$platform" --network "$network" \
+    -v "$work/tls/ca.crt:/test-ca.crt:ro" "$image" "${args[@]}" --url "$alias_url&sslmode=verify-full"
   echo "$image: CA bundle, license, configuration, and TLS checks passed"
 done

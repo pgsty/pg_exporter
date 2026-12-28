@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -19,13 +18,13 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-func gatherHistogramSamples(t *testing.T, collector *Collector) (map[string]float64, map[string]*dto.MetricFamily) {
+func gatherHistogramSamples(t *testing.T, collector *Collector) map[string]*dto.MetricFamily {
 	t.Helper()
 	collector.TTL = 3600
 	collector.Server.scrapeBegin = time.Now()
 	collector.lastScrape = collector.Server.scrapeBegin
 
-	registry := prometheus.NewRegistry()
+	registry := prometheus.NewPedanticRegistry()
 	if err := registry.Register(collector); err != nil {
 		t.Fatalf("register collector: %v", err)
 	}
@@ -34,66 +33,33 @@ func gatherHistogramSamples(t *testing.T, collector *Collector) (map[string]floa
 		t.Fatalf("gather collector: %v", err)
 	}
 
-	samples := make(map[string]float64)
 	familyMap := make(map[string]*dto.MetricFamily, len(families))
 	for _, family := range families {
 		familyMap[family.GetName()] = family
 		if family.GetType() != dto.MetricType_GAUGE {
 			t.Fatalf("family %s type = %s, want GAUGE", family.GetName(), family.GetType())
 		}
-		for _, metric := range family.GetMetric() {
-			labels := make(map[string]string, len(metric.GetLabel()))
-			for _, pair := range metric.GetLabel() {
-				labels[pair.GetName()] = pair.GetValue()
-			}
-			samples[histogramSampleKey(family.GetName(), labels)] = metric.GetGauge().GetValue()
-		}
 	}
-	return samples, familyMap
+	return familyMap
 }
 
-func histogramSampleKey(name string, labels map[string]string) string {
-	keys := make([]string, 0, len(labels))
-	for key := range labels {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	b.WriteString(name)
-	for _, key := range keys {
-		b.WriteByte('|')
-		b.WriteString(key)
-		b.WriteByte('=')
-		b.WriteString(labels[key])
-	}
-	return b.String()
+type histogramPoint struct {
+	desc   *prometheus.Desc
+	labels map[string]string
+	value  float64
 }
 
-func requireHistogramSample(t *testing.T, samples map[string]float64, name string, labels map[string]string, want float64) {
+// Compare consecutive snapshots of the same collector in emission order.
+// Label order within a sample has no meaning.
+func metricSequence(t *testing.T, metrics []prometheus.Metric) []histogramPoint {
 	t.Helper()
-	key := histogramSampleKey(name, labels)
-	got, found := samples[key]
-	if !found {
-		t.Fatalf("missing sample %s; got %v", key, samples)
-	}
-	if math.Abs(got-want) > 1e-12 {
-		t.Fatalf("sample %s = %v, want %v", key, got, want)
-	}
-}
-
-func metricSequence(t *testing.T, metrics []prometheus.Metric) []string {
-	t.Helper()
-	result := make([]string, len(metrics))
+	result := make([]histogramPoint, len(metrics))
 	for i, metric := range metrics {
-		var dtoMetric dto.Metric
-		if err := metric.Write(&dtoMetric); err != nil {
+		var m dto.Metric
+		if err := metric.Write(&m); err != nil {
 			t.Fatalf("write metric %d: %v", i, err)
 		}
-		labels := make([]string, len(dtoMetric.GetLabel()))
-		for j, pair := range dtoMetric.GetLabel() {
-			labels[j] = pair.GetName() + "=" + pair.GetValue()
-		}
-		result[i] = fmt.Sprintf("%s|%s|%g", metric.Desc(), strings.Join(labels, ","), dtoMetric.GetGauge().GetValue())
+		result[i] = histogramPoint{metric.Desc(), metricLabels(&m), m.GetGauge().GetValue()}
 	}
 	return result
 }
@@ -133,37 +99,32 @@ func TestHistogramCollectorSnapshotAggregation(t *testing.T) {
 	if got := collector.ResultSize(); got != 12 {
 		t.Fatalf("result size = %d, want 12", got)
 	}
-	for i, suffix := range []string{"_bucket", "_bucket", "_bucket", "_bucket", "_count", "_sum"} {
-		if got := collector.result[i].Desc().String(); !strings.Contains(got, `fqName: "test_hist_latency_seconds`+suffix+`"`) {
-			t.Fatalf("metric %d descriptor = %s, want suffix %s", i, got, suffix)
-		}
-	}
 
-	samples, families := gatherHistogramSamples(t, collector)
-	if _, found := families["test_hist_latency_seconds"]; found {
+	samples := gatherHistogramSamples(t, collector)
+	if _, found := samples["test_hist_latency_seconds"]; found {
 		t.Fatal("histogram collector emitted an unwanted bare base metric")
 	}
-	if got := families["test_hist_latency_seconds_bucket"].GetHelp(); got != "Current duration (cumulative bucket)" {
+	if got := samples["test_hist_latency_seconds_bucket"].GetHelp(); got != "Current duration (cumulative bucket)" {
 		t.Fatalf("bucket HELP = %q", got)
 	}
-	if got := families["test_hist_latency_seconds_count"].GetHelp(); got != "Current duration (observation count)" {
+	if got := samples["test_hist_latency_seconds_count"].GetHelp(); got != "Current duration (observation count)" {
 		t.Fatalf("count HELP = %q", got)
 	}
-	if got := families["test_hist_latency_seconds_sum"].GetHelp(); got != "Current duration (observation sum)" {
+	if got := samples["test_hist_latency_seconds_sum"].GetHelp(); got != "Current duration (observation sum)" {
 		t.Fatalf("sum HELP = %q", got)
 	}
 
 	base := map[string]string{"cluster": "c1", "left": "a", "right": "bc"}
 	for le, want := range map[string]float64{"0.001": 1, "1": 2, "10": 3, "+Inf": 4} {
-		requireHistogramSample(t, samples, "test_hist_latency_seconds_bucket",
+		requireSample(t, samples, "test_hist_latency_seconds_bucket",
 			map[string]string{"cluster": "c1", "left": "a", "right": "bc", "le": le}, want)
 	}
-	requireHistogramSample(t, samples, "test_hist_latency_seconds_count", base, 4)
-	requireHistogramSample(t, samples, "test_hist_latency_seconds_sum", base, 45.001)
+	requireSample(t, samples, "test_hist_latency_seconds_count", base, 4)
+	requireSample(t, samples, "test_hist_latency_seconds_sum", base, 45.001)
 
 	second := map[string]string{"cluster": "c1", "left": "ab", "right": "c"}
-	requireHistogramSample(t, samples, "test_hist_latency_seconds_count", second, 1)
-	requireHistogramSample(t, samples, "test_hist_latency_seconds_sum", second, 0.5)
+	requireSample(t, samples, "test_hist_latency_seconds_count", second, 1)
+	requireSample(t, samples, "test_hist_latency_seconds_sum", second, 0.5)
 }
 
 func TestHistogramCollectorDefaultThenScale(t *testing.T) {
@@ -183,12 +144,12 @@ func TestHistogramCollectorDefaultThenScale(t *testing.T) {
 	if err := collector.Error(); err != nil {
 		t.Fatalf("execute histogram query: %v", err)
 	}
-	samples, _ := gatherHistogramSamples(t, collector)
+	samples := gatherHistogramSamples(t, collector)
 	base := map[string]string{"cluster": "c1", "datname": "db"}
-	requireHistogramSample(t, samples, "test_default_duration_bucket", map[string]string{"cluster": "c1", "datname": "db", "le": "2"}, 1)
-	requireHistogramSample(t, samples, "test_default_duration_bucket", map[string]string{"cluster": "c1", "datname": "db", "le": "6"}, 2)
-	requireHistogramSample(t, samples, "test_default_duration_count", base, 2)
-	requireHistogramSample(t, samples, "test_default_duration_sum", base, 8)
+	requireSample(t, samples, "test_default_duration_bucket", map[string]string{"cluster": "c1", "datname": "db", "le": "2"}, 1)
+	requireSample(t, samples, "test_default_duration_bucket", map[string]string{"cluster": "c1", "datname": "db", "le": "6"}, 2)
+	requireSample(t, samples, "test_default_duration_count", base, 2)
+	requireSample(t, samples, "test_default_duration_sum", base, 8)
 }
 
 func TestHistogramCollectorInvalidObservationIsAtomic(t *testing.T) {
@@ -275,18 +236,21 @@ func TestHistogramCollectorDoesNotAccumulateAcrossExecutionsOrCacheHits(t *testi
 	for len(second) > 0 {
 		secondMetrics = append(secondMetrics, <-second)
 	}
-	var firstFiniteBucket dto.Metric
-	if err := secondMetrics[0].Write(&firstFiniteBucket); err != nil {
-		t.Fatal(err)
-	}
-	if got := firstFiniteBucket.GetGauge().GetValue(); got != 0 {
-		t.Fatalf("refreshed finite bucket = %v, want 0", got)
-	}
 	secondSeq := metricSequence(t, secondMetrics)
+	foundFinite := false
 	for _, sample := range secondSeq {
-		if strings.Contains(sample, "datname=db2") {
-			t.Fatalf("refreshed snapshot retained disappeared label tuple: %s", sample)
+		if sample.labels["datname"] != "db1" {
+			t.Fatalf("unexpected label tuple after refresh: %v", sample.labels)
 		}
+		if sample.labels["le"] == "1" {
+			foundFinite = true
+			if sample.value != 0 {
+				t.Fatalf("refreshed finite bucket = %v, want 0", sample.value)
+			}
+		}
+	}
+	if !foundFinite {
+		t.Fatal("missing finite bucket after refresh")
 	}
 
 	collector.Server.DisableCache = false
@@ -341,17 +305,17 @@ func TestHistogramAcceptanceMultipleColumnsAggregateIndependently(t *testing.T) 
 		t.Fatalf("err=%v results=%d, want nil and 15", err, collector.ResultSize())
 	}
 
-	samples, _ := gatherHistogramSamples(t, collector)
+	samples := gatherHistogramSamples(t, collector)
 	db1 := map[string]string{"cluster": "c1", "datname": "db1"}
-	requireHistogramSample(t, samples, "test_multi_hist_query_time_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "1"}, 1)
-	requireHistogramSample(t, samples, "test_multi_hist_query_time_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "10"}, 2)
-	requireHistogramSample(t, samples, "test_multi_hist_query_time_count", db1, 2)
-	requireHistogramSample(t, samples, "test_multi_hist_query_time_sum", db1, 5.5)
-	requireHistogramSample(t, samples, "test_multi_hist_xid_age_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "100"}, 1)
-	requireHistogramSample(t, samples, "test_multi_hist_xid_age_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "1000"}, 2)
-	requireHistogramSample(t, samples, "test_multi_hist_xid_age_count", db1, 3)
-	requireHistogramSample(t, samples, "test_multi_hist_xid_age_sum", db1, 5550)
-	requireHistogramSample(t, samples, "test_multi_hist_query_time_count", map[string]string{"cluster": "c1", "datname": "db2"}, 1)
+	requireSample(t, samples, "test_multi_hist_query_time_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "1"}, 1)
+	requireSample(t, samples, "test_multi_hist_query_time_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "10"}, 2)
+	requireSample(t, samples, "test_multi_hist_query_time_count", db1, 2)
+	requireSample(t, samples, "test_multi_hist_query_time_sum", db1, 5.5)
+	requireSample(t, samples, "test_multi_hist_xid_age_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "100"}, 1)
+	requireSample(t, samples, "test_multi_hist_xid_age_bucket", map[string]string{"cluster": "c1", "datname": "db1", "le": "1000"}, 2)
+	requireSample(t, samples, "test_multi_hist_xid_age_count", db1, 3)
+	requireSample(t, samples, "test_multi_hist_xid_age_sum", db1, 5550)
+	requireSample(t, samples, "test_multi_hist_query_time_count", map[string]string{"cluster": "c1", "datname": "db2"}, 1)
 }
 
 func TestHistogramAcceptanceEdgeCasesAndFormatting(t *testing.T) {
@@ -365,13 +329,15 @@ func TestHistogramAcceptanceEdgeCasesAndFormatting(t *testing.T) {
 		if err := collector.Error(); err != nil || collector.ResultSize() != 5 {
 			t.Fatalf("err=%v results=%d", err, collector.ResultSize())
 		}
-		samples, _ := gatherHistogramSamples(t, collector)
-		requireHistogramSample(t, samples, "test_absent_hist_value_bucket", map[string]string{"cluster": "c1", "datname": "below", "le": "0"}, 1)
-		requireHistogramSample(t, samples, "test_absent_hist_value_bucket", map[string]string{"cluster": "c1", "datname": "below", "le": "1"}, 1)
-		requireHistogramSample(t, samples, "test_absent_hist_value_count", map[string]string{"cluster": "c1", "datname": "below"}, 1)
-		for key := range samples {
-			if strings.Contains(key, "datname=all_null") {
-				t.Fatalf("all-NULL tuple emitted %s", key)
+		samples := gatherHistogramSamples(t, collector)
+		requireSample(t, samples, "test_absent_hist_value_bucket", map[string]string{"cluster": "c1", "datname": "below", "le": "0"}, 1)
+		requireSample(t, samples, "test_absent_hist_value_bucket", map[string]string{"cluster": "c1", "datname": "below", "le": "1"}, 1)
+		requireSample(t, samples, "test_absent_hist_value_count", map[string]string{"cluster": "c1", "datname": "below"}, 1)
+		for name, family := range samples {
+			for _, m := range family.Metric {
+				if metricLabels(m)["datname"] == "all_null" {
+					t.Fatalf("all-NULL tuple emitted %s", name)
+				}
 			}
 		}
 	})
@@ -386,11 +352,11 @@ func TestHistogramAcceptanceEdgeCasesAndFormatting(t *testing.T) {
 		if err := collector.Error(); err != nil {
 			t.Fatal(err)
 		}
-		samples, _ := gatherHistogramSamples(t, collector)
-		requireHistogramSample(t, samples, "test_large_boundary_age_bucket", map[string]string{"cluster": "c1", "datname": "db", "le": "3e+06"}, 1)
+		samples := gatherHistogramSamples(t, collector)
+		requireSample(t, samples, "test_large_boundary_age_bucket", map[string]string{"cluster": "c1", "datname": "db", "le": "3e+06"}, 1)
 	})
 
-	t.Run("renamed label order and le last", func(t *testing.T) {
+	t.Run("renamed labels bind to the correct values", func(t *testing.T) {
 		query := makeTestQuery("test_label_order", []string{"first_source", "second_source"}, map[string]*Column{"duration": {Name: "duration", Usage: HISTOGRAM, Bucket: []float64{1}}}, []string{"duration"})
 		query.Columns["first_source"].Rename = "zeta"
 		query.Columns["second_source"].Rename = "alpha"
@@ -398,17 +364,13 @@ func TestHistogramAcceptanceEdgeCasesAndFormatting(t *testing.T) {
 			return &stubRows{columns: []string{"first_source", "second_source", "duration"}, values: [][]driver.Value{{"Z", "A", float64(0.5)}}}
 		}, nil)
 
-		desc := collector.histogramDesc["duration"]
-		if !strings.Contains(desc.bucket.String(), "variableLabels: {zeta,alpha,le}") {
-			t.Fatalf("bucket descriptor = %s", desc.bucket)
-		}
-		if !strings.Contains(desc.count.String(), "variableLabels: {zeta,alpha}") || !strings.Contains(desc.sum.String(), "variableLabels: {zeta,alpha}") {
-			t.Fatalf("count/sum descriptor label order wrong")
-		}
 		collector.scrapeBegin = time.Now()
 		collector.executeContext(context.Background())
-		samples, _ := gatherHistogramSamples(t, collector)
-		requireHistogramSample(t, samples, "test_label_order_duration_bucket", map[string]string{"cluster": "c1", "zeta": "Z", "alpha": "A", "le": "1"}, 1)
+		samples := gatherHistogramSamples(t, collector)
+		requireSample(t, samples, "test_label_order_duration_bucket", map[string]string{"cluster": "c1", "zeta": "Z", "alpha": "A", "le": "1"}, 1)
+		labels := map[string]string{"cluster": "c1", "zeta": "Z", "alpha": "A"}
+		requireSample(t, samples, "test_label_order_duration_count", labels, 1)
+		requireSample(t, samples, "test_label_order_duration_sum", labels, 0.5)
 	})
 }
 
@@ -494,7 +456,7 @@ func TestHistogramAcceptanceFailureAtomicityAndTTL(t *testing.T) {
 		}
 		collector.scrapeBegin = time.Now()
 		collector.executeContext(context.Background())
-		if err := collector.Error(); err == nil || !strings.Contains(err.Error(), iterErr.Error()) || collector.ResultSize() != 0 {
+		if err := collector.Error(); !errors.Is(err, iterErr) || collector.ResultSize() != 0 {
 			t.Fatalf("err=%v results=%d", err, collector.ResultSize())
 		}
 	})
@@ -515,7 +477,7 @@ func TestHistogramAcceptanceDeterminismConcurrencyAndReload(t *testing.T) {
 			return &stubRows{columns: []string{"left", "right", "second", "first"}, values: rows}
 		}, &queryCount)
 
-		scrape := func() []string {
+		scrape := func() []histogramPoint {
 			t.Helper()
 			collector.scrapeBegin = time.Now()
 			collector.executeContext(context.Background())

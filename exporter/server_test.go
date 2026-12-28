@@ -5,7 +5,6 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -202,10 +201,7 @@ func TestServerPlanVariadicPreservesSameNameBranches(t *testing.T) {
 }
 
 func TestPostgresPoolApplicationName(t *testing.T) {
-	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
-	}
+	dsn := postgresTestDSN(t)
 	cfg, err := pq.NewConfig(dsn)
 	if err != nil {
 		t.Fatal(err)

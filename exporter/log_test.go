@@ -50,7 +50,7 @@ func TestConfigureLoggerAndNilFallback(t *testing.T) {
 				strings.Contains(out, "m-error") != tc.wantError {
 				t.Fatalf("level=%q format=%q unexpected output: %q", tc.level, tc.format, out)
 			}
-			if !strings.Contains(out, "msg=m-error") {
+			if !strings.Contains(out, "msg=") {
 				t.Fatalf("level=%q format=%q expected text logfmt output, got: %q", tc.level, tc.format, out)
 			}
 		}

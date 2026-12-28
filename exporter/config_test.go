@@ -424,11 +424,15 @@ activity_hist:
 		if !c.hasScale || c.scaleFactor != 2 || !c.hasDefault || c.defaultValue != 0.25 {
 			t.Fatalf("parsed scale/default = (%v,%v) (%v,%v)", c.hasScale, c.scaleFactor, c.hasDefault, c.defaultValue)
 		}
-		if !strings.Contains(q.Explain(), "Bucket [0.1 1 10]") {
-			t.Fatalf("Explain missing buckets:\n%s", q.Explain())
-		}
-		if marshaled := q.MarshalYAML(); !strings.Contains(marshaled, "bucket:") || !strings.Contains(marshaled, "- 0.1") {
-			t.Fatalf("MarshalYAML lost buckets:\n%s", marshaled)
+		for mode, output := range map[string]string{"marshal": q.MarshalYAML(), "explain": q.Explain()} {
+			reloaded, err := ParseQuery(output)
+			if err != nil {
+				t.Fatalf("%s: %v", mode, err)
+			}
+			col := reloaded.Columns["duration"]
+			if col == nil || !col.IsHistogram() || !reflect.DeepEqual(col.Bucket, c.Bucket) {
+				t.Errorf("%s lost histogram buckets: %+v", mode, col)
+			}
 		}
 	})
 

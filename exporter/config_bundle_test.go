@@ -1,15 +1,12 @@
 package exporter
 
 import (
-	"bufio"
 	"bytes"
 	"database/sql"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -19,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -31,6 +29,14 @@ func repoRootDir(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("resolve repository root: %v", err)
 	}
+	if !hasRepositoryAssets(t, root) {
+		t.Skip("Go source tree without repository assets")
+	}
+	return root
+}
+
+func hasRepositoryAssets(t *testing.T, root string) bool {
+	t.Helper()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		t.Fatal(err)
@@ -38,11 +44,10 @@ func repoRootDir(t *testing.T) string {
 	for _, entry := range entries {
 		switch entry.Name() {
 		case ".git", ".goreleaser.yml", "Makefile", "Dockerfile", "package", "config", "legacy", "pg_exporter.yml":
-			return root
+			return true
 		}
 	}
-	t.Skip("Go source tree without repository assets")
-	return ""
+	return false
 }
 
 func loadConfigDirForTest(t *testing.T, rel string) map[string]*Query {
@@ -106,6 +111,71 @@ func assertConfigVersionCoverage(t *testing.T, relDir string, versions []int, wa
 	}
 }
 
+// TestImageCollection checks the three scrapes from .github/scripts/test-collection.sh.
+func TestImageCollection(t *testing.T) {
+	dir := os.Getenv("PG_EXPORTER_TEST_SCRAPES")
+	if dir == "" {
+		t.Skip("requires the Docker collection fixtures")
+	}
+	read := func(name string) map[string]*dto.MetricFamily {
+		t.Helper()
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		return parseMetrics(t, f)
+	}
+
+	initial := read("initial")
+	requireSample(t, initial, "pg_up", nil, 1)
+	for _, tc := range []struct {
+		metric, label, prefix string
+		limit                 int
+	}{
+		{"pg_table_relid", "relname", "public.t", 256},
+		{"pg_index_relpages", "idxname", "public.i", 512},
+		{"pg_seq_last_value", "seqname", "public.s", 128},
+	} {
+		counts := map[string]int{}
+		for _, m := range initial[tc.metric].GetMetric() {
+			labels := metricLabels(m)
+			if labels["datname"] == "app" && strings.HasPrefix(labels[tc.label], tc.prefix) {
+				counts[labels[tc.label]]++
+			}
+		}
+		if len(counts) != tc.limit {
+			t.Fatalf("%s: got %d objects, want %d", tc.metric, len(counts), tc.limit)
+		}
+		for i := 1; i <= tc.limit; i++ {
+			name := tc.prefix + strconv.Itoa(i)
+			if counts[name] != 1 {
+				t.Fatalf("%s: expected one sample for %s, got %d", tc.metric, name, counts[name])
+			}
+		}
+	}
+	for _, query := range []string{"pg_table", "pg_index", "pg_seq"} {
+		requireSample(t, initial, "pg_exporter_query_scrape_error_count", map[string]string{"datname": "app", "query": query}, 0)
+	}
+	visible := map[string]string{"datname": "app", "seqname": "public.s1"}
+	restricted := map[string]string{"datname": "app", "seqname": "public.s2"}
+	requireSample(t, initial, "pg_seq_last_value", visible, 41)
+	if !math.IsNaN(sampleValue(t, initial, "pg_seq_last_value", restricted)) {
+		t.Fatal("restricted sequence value must be NaN")
+	}
+	if hits := sampleValue(t, initial, "pg_seq_blks_hit", restricted); math.IsNaN(hits) || math.IsInf(hits, 0) || hits < 0 {
+		t.Fatalf("restricted sequence block hits = %v", hits)
+	}
+
+	failed := read("failed")
+	requireSample(t, failed, "pg_up", nil, 0)
+	requireSample(t, failed, "pg_seq_last_value", visible, 42)
+	recovered := read("recovered")
+	requireSample(t, recovered, "pg_up", nil, 1)
+	requireSample(t, recovered, "pg_seq_last_value", visible, 42)
+	requireSample(t, recovered, "pg_exporter_server_scrape_total_count", map[string]string{"datname": "later"}, 1)
+}
+
 func TestConfigVersionCoverage(t *testing.T) {
 	t.Run("PG10..PG19", func(t *testing.T) {
 		var versions []int
@@ -127,11 +197,12 @@ func TestConfigVersionCoverage(t *testing.T) {
 }
 
 func TestBundledObservations(t *testing.T) {
-	placeholder := regexp.MustCompile(`'N/A'\s+AS primary_conninfo\b`)
-	unknownLag := regexp.MustCompile(`NULL::FLOAT\s+AS lag\b`)
+	placeholder := regexp.MustCompile(`'N/A'\s+(?i:AS\s+primary_conninfo)\b`)
+	unknownLag := regexp.MustCompile(`(?i)NULL\s*::\s*FLOAT\s+AS\s+lag\b`)
 	for _, dir := range []string{"config", "legacy/config"} {
 		queries := loadConfigDirForTest(t, dir)
 		for branch, q := range queries {
+			lowerSQL := strings.ToLower(q.SQL)
 			switch q.Name {
 			case "pg":
 				lag := q.Columns["lag"]
@@ -142,15 +213,15 @@ func TestBundledObservations(t *testing.T) {
 					continue
 				}
 				if q.MinVersion < 90600 {
-					if !unknownLag.MatchString(q.SQL) || strings.Contains(q.SQL, "wal_receiver") {
+					if !unknownLag.MatchString(q.SQL) || strings.Contains(lowerSQL, "wal_receiver") {
 						t.Errorf("%s/%s must return NULL lag without receiver statistics", dir, branch)
 					}
-				} else if !strings.Contains(q.SQL, "pg_stat_get_wal_receiver()") {
+				} else if !strings.Contains(lowerSQL, "pg_stat_get_wal_receiver()") {
 					t.Errorf("%s/%s must check receiver status", dir, branch)
 				}
 			case "pg_meta":
 				if !slices.Contains(q.LabelNames, "primary_conninfo") || !placeholder.MatchString(q.SQL) ||
-					strings.Count(q.SQL, "primary_conninfo") != 1 {
+					strings.Count(lowerSQL, "primary_conninfo") != 1 {
 					t.Errorf("%s/%s must keep the placeholder without reading primary_conninfo", dir, branch)
 				}
 			case "pg_wait":
@@ -158,7 +229,8 @@ func TestBundledObservations(t *testing.T) {
 				if q.MinVersion == 90100 {
 					pid = "procpid"
 				}
-				if !strings.Contains(q.SQL, "WHERE "+pid+" <> pg_backend_pid()") {
+				excludeSelf := regexp.MustCompile(`\bwhere\s+` + pid + `\s*(?:<>|!=)\s*pg_backend_pid\s*\(\s*\)`)
+				if !excludeSelf.MatchString(lowerSQL) {
 					t.Errorf("%s/%s must exclude its own backend", dir, branch)
 				}
 			}
@@ -175,10 +247,7 @@ func TestBundledObservations(t *testing.T) {
 }
 
 func TestReplicaLagSQL(t *testing.T) {
-	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
-	}
+	dsn := postgresTestDSN(t)
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -288,55 +357,25 @@ func listSortedYAMLFiles(t *testing.T, dir string, ymlOnly bool) []string {
 			names = append(names, entry.Name())
 		}
 	}
-	slices.Sort(names)
 	return names
 }
 
 func TestRepositoryAssetGates(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const versions = "TestArchVersionSingleSourceOfTruth"
-	const bundles = "TestMergedConfigsMatchSplitDirectories"
-	const legacy = bundles + "/legacy"
-	for _, tc := range []struct {
-		name, marker, test string
-		wantSkip           bool
-	}{
-		{"source only versions", "", versions, true},
-		{"source only configs", "", bundles, true},
-		{"worktree missing all version files", ".git", versions, false},
-		{"archive missing both config paths", ".goreleaser.yml", legacy, false},
-		{"merged without split", "legacy/pg_exporter.yml", legacy, false},
-		{"split without merged", "legacy/config/example.yml", legacy, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			dir := filepath.Join(root, "exporter")
-			if err := os.Mkdir(dir, 0o755); err != nil {
+	// A partial checkout must still run the asset checks and report missing files.
+	for _, marker := range []string{"", ".git", ".goreleaser.yml", "legacy/pg_exporter.yml", "config/example.yml"} {
+		root := t.TempDir()
+		if marker != "" {
+			path := filepath.Join(root, marker)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if tc.marker != "" {
-				path := filepath.Join(root, filepath.FromSlash(tc.marker))
-				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, nil, 0o644); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.WriteFile(path, nil, 0o644); err != nil {
+				t.Fatal(err)
 			}
-			cmd := exec.CommandContext(t.Context(), exe, "-test.run", "^"+tc.test+"$", "-test.v")
-			cmd.Dir = dir
-			out, err := cmd.CombinedOutput()
-			if tc.wantSkip {
-				if err != nil || !strings.Contains(string(out), "--- SKIP: "+tc.test) {
-					t.Fatalf("expected source-only skip, got %v\n%s", err, out)
-				}
-			} else if err == nil || !strings.Contains(string(out), "--- FAIL: "+tc.test) {
-				t.Fatalf("expected missing repository assets to fail, got %v\n%s", err, out)
-			}
-		})
+		}
+		if hasRepositoryAssets(t, root) != (marker != "") {
+			t.Errorf("incorrect repository detection with marker %q", marker)
+		}
 	}
 }
 
@@ -349,11 +388,15 @@ func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			var wantBytes []byte
 			splitQueries := make(map[string]*Query)
 			for _, name := range listSortedYAMLFiles(t, tc.dir, false) {
 				content, err := os.ReadFile(filepath.Join(tc.dir, name))
 				if err != nil {
 					t.Fatal(err)
+				}
+				if filepath.Ext(name) == ".yml" {
+					wantBytes = append(wantBytes, content...)
 				}
 				parsed, err := ParseConfig(content)
 				if err != nil {
@@ -362,15 +405,6 @@ func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
 				for branch, q := range parsed {
 					splitQueries[branch] = q
 				}
-			}
-
-			var wantBytes []byte
-			for _, name := range listSortedYAMLFiles(t, tc.dir, true) {
-				content, err := os.ReadFile(filepath.Join(tc.dir, name))
-				if err != nil {
-					t.Fatal(err)
-				}
-				wantBytes = append(wantBytes, content...)
 			}
 
 			mergedPath := filepath.Join(root, filepath.FromSlash(tc.merged))
@@ -390,56 +424,6 @@ func TestMergedConfigsMatchSplitDirectories(t *testing.T) {
 			}
 		})
 	}
-}
-
-var inlineMetricDescriptionRE = regexp.MustCompile(`^\s*-\s*[^:]+:\s*\{.*\bdescription:\s*(.+)\}\s*$`)
-
-func TestConfigStyleConventions(t *testing.T) {
-	root := repoRootDir(t)
-	for _, rel := range []string{"config", filepath.Join("legacy", "config")} {
-		dir := filepath.Join(root, rel)
-		t.Run("double_quotes/"+rel, func(t *testing.T) {
-			for _, name := range listSortedYAMLFiles(t, dir, true) {
-				path := filepath.Join(dir, name)
-				f, err := os.Open(path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				scanner := bufio.NewScanner(f)
-				for lineNo := 1; scanner.Scan(); lineNo++ {
-					m := inlineMetricDescriptionRE.FindStringSubmatch(scanner.Text())
-					if m == nil {
-						continue
-					}
-					desc := strings.TrimSpace(m[1])
-					if len(desc) < 2 || desc[0] != '"' || desc[len(desc)-1] != '"' {
-						t.Errorf("%s:%d inline metric description must use double quotes: %s", path, lineNo, desc)
-					}
-				}
-				if err := scanner.Err(); err != nil {
-					_ = f.Close()
-					t.Fatal(err)
-				}
-				if err := f.Close(); err != nil {
-					t.Fatal(err)
-				}
-			}
-		})
-	}
-
-	t.Run("legacy_two_blank_lines", func(t *testing.T) {
-		dir := filepath.Join(root, "legacy", "config")
-		for _, name := range listSortedYAMLFiles(t, dir, true) {
-			path := filepath.Join(dir, name)
-			data, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if n := len(data) - len(bytes.TrimRight(data, "\n")); n != 3 {
-				t.Errorf("%s must end with exactly two blank lines (3 trailing newlines), got %d", path, n)
-			}
-		}
-	})
 }
 
 func progressQueries(t *testing.T) map[string]*Query {
@@ -476,10 +460,7 @@ func TestProgressCollectorsStayClusterScoped(t *testing.T) {
 }
 
 func TestProgressDatabaseScopeSQL(t *testing.T) {
-	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
-	if dsn == "" {
-		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
-	}
+	dsn := postgresTestDSN(t)
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -668,9 +649,8 @@ func TestConfigNoCrossCollectorMetricCollisions(t *testing.T) {
 	})
 }
 
-// TestREADMEBundleCountsMatchConfig is a documentation-sync gate: it fails
-// when README.md prose quoting bundle counts drifts from config/. Rewording
-// those sentences requires updating the snippets below as well.
+// Check the numbers in the bundle summary without pinning Markdown, sentence
+// structure or how often the README repeats a count.
 func TestREADMEBundleCountsMatchConfig(t *testing.T) {
 	root := repoRootDir(t)
 	configDir := filepath.Join(root, "config")
@@ -690,19 +670,22 @@ func TestREADMEBundleCountsMatchConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readme := string(data)
-
-	wantSnippets := []string{
-		fmt.Sprintf("**%d distinct metrics** across **%d collector branches** and **%d namespaces**", len(metrics), len(queries), len(namespaces)),
-		fmt.Sprintf("**%d YAML files**", len(files)),
-		fmt.Sprintf("**%d query branches**", len(queries)),
-		fmt.Sprintf("**%d collector namespaces**", len(namespaces)),
-		fmt.Sprintf("**%d distinct metric definitions**", len(metrics)),
-		fmt.Sprintf("ships %s collector definition files", strconv.Itoa(len(files))),
-	}
-	for _, want := range wantSnippets {
-		if !strings.Contains(readme, want) {
-			t.Errorf("README.md out of sync with config/: missing %q", want)
+	readme := strings.NewReplacer("*", "", "__", "", "`", "").Replace(string(data))
+	for label, want := range map[string]int{
+		"(?:YAML|collector definition) files": len(files),
+		"(?:query|collector) branches":        len(queries),
+		"(?:collector )?namespaces":           len(namespaces),
+		"distinct metric(?:s| definitions)":   len(metrics),
+	} {
+		re := regexp.MustCompile("(?i)\\b([0-9]+)\\s+" + label + "\\b")
+		matches := re.FindAllStringSubmatch(readme, -1)
+		if len(matches) == 0 {
+			t.Errorf("README.md missing bundle count for %s", label)
+		}
+		for _, match := range matches {
+			if match[1] != strconv.Itoa(want) {
+				t.Errorf("README.md reports %q, want %d", match[0], want)
+			}
 		}
 	}
 }

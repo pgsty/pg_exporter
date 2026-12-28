@@ -1,21 +1,59 @@
 package exporter
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"io"
+	"maps"
+	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
+	"github.com/prometheus/common/expfmt"
+	"github.com/prometheus/common/model"
 )
 
+// lib/pq reads the environment even when only parsing a URL. Keep the
+// caller's connection settings available only to the opt-in database tests.
+var postgresEnv = make(map[string]string)
+
 func TestMain(m *testing.M) {
+	withPostgres := os.Getenv("PG_EXPORTER_TEST_DSN") != ""
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if !strings.HasPrefix(key, "PG") || strings.HasPrefix(key, "PG_EXPORTER_TEST_") {
+			continue
+		}
+		if withPostgres && !strings.HasPrefix(key, "PG_EXPORTER_") && key != "PGURL" {
+			postgresEnv[key] = value
+		}
+		if err := os.Unsetenv(key); err != nil {
+			panic(err)
+		}
+	}
 	SetLogger(configureLogger("error", "logfmt", nil))
 	os.Exit(m.Run())
+}
+
+func postgresTestDSN(t *testing.T) string {
+	t.Helper()
+	dsn := os.Getenv("PG_EXPORTER_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set PG_EXPORTER_TEST_DSN for PostgreSQL integration checks")
+	}
+	for key, value := range postgresEnv {
+		t.Setenv(key, value)
+	}
+	return dsn
 }
 
 // stubDBOpts configures a lightweight in-memory database/sql/driver stub shared
@@ -182,32 +220,86 @@ func newStubErrorCollector(t *testing.T, query *Query, queryErr error) *Collecto
 	})
 }
 
+// Read the exposition format so tests compare samples independently of
+// whitespace, label ordering and the spelling of numbers.
+func readMetrics(t *testing.T, w *httptest.ResponseRecorder) map[string]*dto.MetricFamily {
+	t.Helper()
+	if w.Code != http.StatusOK {
+		t.Fatalf("metrics HTTP %d: %s", w.Code, w.Body)
+	}
+	var body io.Reader = w.Body
+	if w.Header().Get("Content-Encoding") == "gzip" {
+		z, err := gzip.NewReader(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer z.Close()
+		body = z
+	}
+	return parseMetrics(t, body)
+}
+
+func parseMetrics(t *testing.T, body io.Reader) map[string]*dto.MetricFamily {
+	t.Helper()
+	parser := expfmt.NewTextParser(model.UTF8Validation)
+	families, err := parser.TextToMetricFamilies(body)
+	if err != nil {
+		t.Fatalf("parse metrics: %v", err)
+	}
+	return families
+}
+
+func metricLabels(m *dto.Metric) map[string]string {
+	labels := make(map[string]string, len(m.Label))
+	for _, pair := range m.Label {
+		labels[pair.GetName()] = pair.GetValue()
+	}
+	return labels
+}
+
+func sampleValue(t *testing.T, families map[string]*dto.MetricFamily, name string, labels map[string]string) float64 {
+	t.Helper()
+	for _, m := range families[name].GetMetric() {
+		if !maps.Equal(metricLabels(m), labels) {
+			continue
+		}
+		switch {
+		case m.Gauge != nil:
+			return m.Gauge.GetValue()
+		case m.Counter != nil:
+			return m.Counter.GetValue()
+		default:
+			t.Fatalf("%s: expected gauge or counter, got %s", name, m)
+		}
+	}
+	t.Fatalf("missing %s with labels %v, got %v", name, labels, families[name])
+	return 0
+}
+
+func requireSample(t *testing.T, families map[string]*dto.MetricFamily, name string, labels map[string]string, want float64) {
+	t.Helper()
+	got := sampleValue(t, families, name, labels)
+	if math.IsNaN(got) || math.Abs(got-want) > 1e-12 {
+		t.Fatalf("%s with labels %v = %v, want %v", name, labels, got, want)
+	}
+}
+
 func readGauge(t *testing.T, gauge prometheus.Gauge) float64 {
 	t.Helper()
-	registry := prometheus.NewRegistry()
-	registry.MustRegister(gauge)
-	families, err := registry.Gather()
-	if err != nil {
-		t.Fatalf("gather gauge metric: %v", err)
+	var m dto.Metric
+	if err := gauge.Write(&m); err != nil || m.Gauge == nil {
+		t.Fatalf("read gauge: %v, metric=%v", err, &m)
 	}
-	if len(families) != 1 || len(families[0].GetMetric()) != 1 || families[0].GetMetric()[0].GetGauge() == nil {
-		t.Fatalf("gathered metric is not a single gauge: %v", families)
-	}
-	return families[0].GetMetric()[0].GetGauge().GetValue()
+	return m.Gauge.GetValue()
 }
 
 func readCounter(t *testing.T, counter prometheus.Counter) float64 {
 	t.Helper()
-	registry := prometheus.NewRegistry()
-	registry.MustRegister(counter)
-	families, err := registry.Gather()
-	if err != nil {
-		t.Fatalf("gather counter metric: %v", err)
+	var m dto.Metric
+	if err := counter.Write(&m); err != nil || m.Counter == nil {
+		t.Fatalf("read counter: %v, metric=%v", err, &m)
 	}
-	if len(families) != 1 || len(families[0].GetMetric()) != 1 || families[0].GetMetric()[0].GetCounter() == nil {
-		t.Fatalf("gathered metric is not a single counter: %v", families)
-	}
-	return families[0].GetMetric()[0].GetCounter().GetValue()
+	return m.Counter.GetValue()
 }
 
 func awaitTest(t *testing.T, ch <-chan struct{}) {

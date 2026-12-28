@@ -2,10 +2,8 @@ package exporter
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"database/sql/driver"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -60,39 +58,24 @@ func TestMetricsShareGather(t *testing.T) {
 		close(release)
 		for i, done := range readers {
 			w := <-done
-			body := w.Body.String()
+			metrics := readMetrics(t, w)
 			if i == 0 {
 				if w.Header().Get("Content-Encoding") != "gzip" {
 					t.Fatal("missing requested gzip encoding")
 				}
-				z, err := gzip.NewReader(w.Body)
-				if err != nil {
-					t.Fatal(err)
-				}
-				b, err := io.ReadAll(z)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := z.Close(); err != nil {
-					t.Fatal(err)
-				}
-				body = string(b)
-				if strings.Contains(body, "pg_up") {
+				if len(metrics) != 1 {
 					t.Fatal("name filter ignored")
 				}
-			} else if !strings.Contains(body, "pg_exporter_scrape_total_count 1\n") {
-				t.Fatalf("reader %d did not get the shared exporter snapshot", i)
+			} else {
+				requireSample(t, metrics, "pg_exporter_scrape_total_count", nil, 1)
 			}
-			if w.Code != 200 || !strings.Contains(body, "slow_value 1\n") {
-				t.Fatalf("reader %d: HTTP %d, missing first SQL result", i, w.Code)
-			}
+			requireSample(t, metrics, "slow_value", nil, 1)
 		}
 		w := <-startMetricsRequest(h, httptest.NewRequest("GET", "/custom", nil))
-		for _, want := range []string{"slow_value 2\n", "pg_exporter_scrape_total_count 2\n", `promhttp_metric_handler_requests_total{code="200"} 7`} {
-			if !strings.Contains(w.Body.String(), want) {
-				t.Fatalf("next pass missing %q", want)
-			}
-		}
+		metrics := readMetrics(t, w)
+		requireSample(t, metrics, "slow_value", nil, 2)
+		requireSample(t, metrics, "pg_exporter_scrape_total_count", nil, 2)
+		requireSample(t, metrics, "promhttp_metric_handler_requests_total", map[string]string{"code": "200"}, 7)
 		if prechecks.Load() != 2 || queries.Load() != 2 {
 			t.Fatalf("prechecks=%d SQL=%d", prechecks.Load(), queries.Load())
 		}
@@ -186,7 +169,8 @@ func TestMetricsReaderBudgetsAndDraining(t *testing.T) {
 		synctest.Wait()
 		close(release)
 		a, b := <-first, <-next
-		if a.Code != 503 || b.Code != 200 || !strings.Contains(b.Body.String(), "slow_value 7") || queries.Load() != 1 {
+		requireSample(t, readMetrics(t, b), "slow_value", nil, 7)
+		if a.Code != 503 || queries.Load() != 1 {
 			t.Fatalf("HTTP %d/%d, SQL=%d", a.Code, b.Code, queries.Load())
 		}
 	})

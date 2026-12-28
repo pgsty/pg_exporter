@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v4"
 )
 
 type parsedProdFile struct {
@@ -110,33 +113,15 @@ func funcKey(fn *ast.FuncDecl) string {
 // state (such as singleton Exporters or global kingpin flag pointers) is not
 // reintroduced into the exporter package.
 func TestArchNoUnexpectedPackageGlobals(t *testing.T) {
-	allowed := map[string]map[string]bool{
-		"main.go": {
-			"Version": true, "Branch": true, "Revision": true, "BuildDate": true,
-			"GoVersion": true, "GOOS": true, "GOARCH": true,
-		},
-		"log.go": {
-			"pkgLogger": true,
-		},
-		"schema.go": {
-			"ColumnUsage": true, "queryTemplate": true,
-		},
-		"histogram.go": {
-			"histogramHelpSuffix": true,
-		},
-		"server.go": {
-			"semverRe": true,
-		},
-		"reload_signals_unix.go": {
-			"reloadSignals": true,
-		},
-		"reload_signals_windows.go": {
-			"reloadSignals": true,
-		},
+	// Package globals keep the same identity when a file is split or renamed.
+	allowed := map[string]bool{
+		"Version": true, "Branch": true, "Revision": true, "BuildDate": true,
+		"GoVersion": true, "GOOS": true, "GOARCH": true,
+		"pkgLogger": true, "ColumnUsage": true, "queryTemplate": true,
+		"histogramHelpSuffix": true, "semverRe": true, "reloadSignals": true,
 	}
 
 	for _, pf := range parseProductionExporterFiles(t) {
-		fileAllowed := allowed[pf.name]
 		for _, decl := range pf.file.Decls {
 			gen, ok := decl.(*ast.GenDecl)
 			if !ok || gen.Tok != token.VAR {
@@ -148,7 +133,7 @@ func TestArchNoUnexpectedPackageGlobals(t *testing.T) {
 					continue
 				}
 				for _, ident := range vs.Names {
-					if !fileAllowed[ident.Name] {
+					if ident.Name != "_" && !allowed[ident.Name] {
 						pos := pf.fset.Position(ident.Pos())
 						t.Errorf("%s:%d: unexpected package-level var %q; encapsulate state on a struct instead", pf.name, pos.Line, ident.Name)
 					}
@@ -191,7 +176,7 @@ func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
 				pos := pf.fset.Position(sel.Pos())
 				switch {
 				case importPath == "os" && name == "Exit":
-					if pf.name != "main.go" || curFunc != "Run" {
+					if curFunc != "Run" {
 						t.Errorf("%s:%d: os.Exit in %q is forbidden; only Run() may terminate the process", pf.name, pos.Line, curFunc)
 					}
 				case importPath == "log" && strings.HasPrefix(name, "Fatal"):
@@ -205,41 +190,36 @@ func TestArchSingleProcessExitAndNoGlobalKingpin(t *testing.T) {
 	}
 }
 
-// TestArchSQLPoolEncapsulation enforces that every `.db` field selector stays
-// inside server.go, so the connection pool is only reached through Server
-// methods. This is a syntactic check: it does not verify dbMu usage within
-// server.go, which is left to review and the -race tests.
+// Only Server methods may reach the pool. Keep the boundary valid when
+// methods move between files. Locking is covered separately by the race tests.
 func TestArchSQLPoolEncapsulation(t *testing.T) {
 	for _, pf := range parseProductionExporterFiles(t) {
-		if pf.name == "server.go" {
-			continue
-		}
-		ast.Inspect(pf.file, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok || sel.Sel.Name != "db" {
-				return true
+		for _, decl := range pf.file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && strings.HasPrefix(funcKey(fn), "Server.") {
+				continue
 			}
-			pos := pf.fset.Position(sel.Pos())
-			t.Errorf("%s:%d: direct .db access outside server.go violates connection-pool encapsulation", pf.name, pos.Line)
-			return true
-		})
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "db" {
+					t.Errorf("%s: direct .db access outside Server methods", pf.fset.Position(sel.Pos()))
+				}
+				return true
+			})
+		}
 	}
 }
 
 // TestArchContextBackgroundBoundaries ensures context.Background() only appears
 // at approved non-request boundaries and forbids context.TODO() in production code.
 func TestArchContextBackgroundBoundaries(t *testing.T) {
-	allowed := map[string]map[string]bool{
-		"exporter.go":     {"Exporter.Collect": true, "collectionLock.Lock": true},
-		"health.go":       {"healthMonitor.start": true},
-		"scrape_round.go": {"scrapeRounds.wait": true}, // one shared budget, independent of each HTTP reader
-		"server.go":       {"Server.Check": true, "Server.ProbeHealth": true, "Server.Collect": true},
-		"collector.go":    {"Collector.Collect": true},
-		"log.go":          {"logf": true},
+	allowed := map[string]bool{
+		"Exporter.Collect": true, "collectionLock.Lock": true,
+		"healthMonitor.start": true,
+		"scrapeRounds.wait":   true, // The shared budget is independent of each HTTP reader.
+		"Server.Check":        true, "Server.ProbeHealth": true, "Server.Collect": true,
+		"Collector.Collect": true, "logf": true,
 	}
 
 	for _, pf := range parseProductionExporterFiles(t) {
-		fileAllowed := allowed[pf.name]
 		for _, decl := range pf.file.Decls {
 			key := ""
 			if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -261,7 +241,7 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 				if name == "TODO" {
 					t.Errorf("%s:%d: context.TODO() is forbidden in production code", pf.name, pos.Line)
 				}
-				if name == "Background" && !fileAllowed[key] {
+				if name == "Background" && !allowed[key] {
 					t.Errorf("%s:%d: unexpected context.Background() in %q; propagate caller context", pf.name, pos.Line, key)
 				}
 				return true
@@ -271,18 +251,14 @@ func TestArchContextBackgroundBoundaries(t *testing.T) {
 }
 
 // TestArchVersionSingleSourceOfTruth verifies that the fallback version in
-// exporter.Version matches Makefile, Dockerfile, and standalone nfpm configs.
+// exporter.Version matches the Makefile and Dockerfile build defaults.
 func TestArchVersionSingleSourceOfTruth(t *testing.T) {
 	checks := []struct {
 		rel string
 		re  *regexp.Regexp
 	}{
-		{"Makefile", regexp.MustCompile(`(?m)^VERSION\s*\?=\s*(\S+)$`)},
-		{"Dockerfile", regexp.MustCompile(`(?m)^ARG VERSION=(\S+)$`)},
-		{"package/nfpm-amd64-deb.yaml", regexp.MustCompile(`(?m)^version:\s*"([^"]+)"$`)},
-		{"package/nfpm-amd64-rpm.yaml", regexp.MustCompile(`(?m)^version:\s*"([^"]+)"$`)},
-		{"package/nfpm-arm64-deb.yaml", regexp.MustCompile(`(?m)^version:\s*"([^"]+)"$`)},
-		{"package/nfpm-arm64-rpm.yaml", regexp.MustCompile(`(?m)^version:\s*"([^"]+)"$`)},
+		{"Makefile", regexp.MustCompile(`(?m)^VERSION[ \t]*\?=[ \t]*(\S+)[ \t]*$`)},
+		{"Dockerfile", regexp.MustCompile(`(?m)^(?i:ARG)[ \t]+VERSION=(\S+)[ \t]*$`)},
 	}
 
 	root := repoRootDir(t)
@@ -301,5 +277,41 @@ func TestArchVersionSingleSourceOfTruth(t *testing.T) {
 		if got := string(m[1]); got != Version {
 			t.Errorf("%s version = %q, want exporter.Version %q", c.rel, got, Version)
 		}
+	}
+}
+
+// Read package metadata as nfpm does. Quoting, indentation and sequence
+// layout are immaterial, but both legacy RPM relationships must be present.
+func TestStandalonePackageMetadata(t *testing.T) {
+	dir := filepath.Join(repoRootDir(t), "package")
+	files, err := filepath.Glob(filepath.Join(dir, "nfpm-*.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"nfpm-amd64-deb.yaml", "nfpm-amd64-rpm.yaml", "nfpm-arm64-deb.yaml", "nfpm-arm64-rpm.yaml"} {
+		if !slices.Contains(files, filepath.Join(dir, name)) {
+			t.Errorf("missing package definition %s", name)
+		}
+	}
+	for _, path := range files {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pkg struct {
+				Name, Version      string
+				Provides, Replaces []string
+			}
+			if err := yaml.Unmarshal(data, &pkg); err != nil {
+				t.Fatal(err)
+			}
+			if pkg.Name != "pg-exporter" || pkg.Version != Version {
+				t.Errorf("got %s %s, want pg-exporter %s", pkg.Name, pkg.Version, Version)
+			}
+			if strings.HasSuffix(path, "-rpm.yaml") && (!slices.Contains(pkg.Provides, "pg_exporter") || !slices.Contains(pkg.Replaces, "pg_exporter")) {
+				t.Errorf("RPM must provide and replace pg_exporter, got provides=%v replaces=%v", pkg.Provides, pkg.Replaces)
+			}
+		})
 	}
 }

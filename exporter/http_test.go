@@ -167,7 +167,6 @@ func TestNewHTTPServerRoutesAndTimeouts(t *testing.T) {
 		{"/slave", http.StatusNotFound, "primary"},
 		{"/read-only", http.StatusNotFound, "primary"},
 		{"/ro", http.StatusNotFound, "primary"},
-		{"/metrics", http.StatusOK, `q_http_value{datname="db"} 42`},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -177,4 +176,10 @@ func TestNewHTTPServerRoutesAndTimeouts(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("/metrics", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		requireSample(t, readMetrics(t, w), "q_http_value", map[string]string{"datname": "db"}, 42)
+	})
 }

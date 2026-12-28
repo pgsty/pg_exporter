@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -249,11 +248,15 @@ func TestMetricsReadersShareFatalRetry(t *testing.T) {
 			synctest.Wait()
 			close(release)
 			for _, done := range readers {
-				w := <-done
-				up := strings.Contains(w.Body.String(), "pg_up 1\n")
-				present := strings.Contains(w.Body.String(), "slow_value 9\n")
-				if w.Code != 200 || up != (i >= 3) || present != up {
-					t.Fatalf("wave %d: HTTP %d, up=%v, metric present=%v", i, w.Code, up, present)
+				metrics := readMetrics(t, <-done)
+				if i >= 3 {
+					requireSample(t, metrics, "pg_up", nil, 1)
+					requireSample(t, metrics, "slow_value", nil, 9)
+				} else {
+					requireSample(t, metrics, "pg_up", nil, 0)
+					if metrics["slow_value"] != nil {
+						t.Fatalf("wave %d: failed query published a sample", i)
+					}
 				}
 			}
 			if calls != wantCalls {

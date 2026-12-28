@@ -12,6 +12,7 @@ func makeSampleQuery() *Query {
 	return &Query{
 		Name:    "sample",
 		Branch:  "sample_branch",
+		SQL:     "SELECT 'db' AS datname, 42 AS value",
 		Desc:    "sample query",
 		Tags:    []string{"tag1", "tag2"},
 		Timeout: 1.5,
@@ -82,11 +83,11 @@ func TestQueryHelpersAndRender(t *testing.T) {
 	if got := q.TimeoutDuration(); got != 1500*time.Millisecond {
 		t.Fatalf("TimeoutDuration = %v, want 1500ms", got)
 	}
-	if yaml := q.MarshalYAML(); !strings.Contains(yaml, "sample_branch:") {
-		t.Fatalf("MarshalYAML missing branch key: %s", yaml)
-	}
-	if explain := q.Explain(); !strings.Contains(explain, "SYNOPSIS") {
-		t.Fatalf("Explain output unexpected: %s", explain)
+	for mode, output := range map[string]string{"marshal": q.MarshalYAML(), "explain": q.Explain()} {
+		got, err := ParseQuery(output)
+		if err != nil || got.Branch != q.Branch || got.Name != q.Name || got.SQL != q.SQL {
+			t.Errorf("%s did not preserve the query: got %+v, err=%v", mode, got, err)
+		}
 	}
 }
 

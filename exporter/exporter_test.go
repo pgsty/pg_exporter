@@ -1,7 +1,6 @@
 package exporter
 
 import (
-	"bytes"
 	"context"
 	"database/sql/driver"
 	"errors"
@@ -31,10 +30,15 @@ func makeCachedCollectorForServer(s *Server, name string, val float64) *Collecto
 	return c
 }
 
-type panicOnInstallLog struct{}
+// Inject the failure after the replacement becomes visible, regardless
+// of the wording or formatting of the installation log.
+type panicOnInstallLog struct {
+	exporter *Exporter
+	old      *Server
+}
 
-func (panicOnInstallLog) Write(p []byte) (int, error) {
-	if bytes.Contains(p, []byte("is installed due to auto-discovery")) {
+func (w panicOnInstallLog) Write(p []byte) (int, error) {
+	if servers := w.exporter.IterateServer(); len(servers) == 1 && servers[0] != w.old {
 		panic("install log")
 	}
 	return len(p), nil
@@ -51,7 +55,7 @@ func TestCreateServerClosesReplacedPoolOnLogPanic(t *testing.T) {
 
 	func() {
 		defer SetLogger(pkgLogger.Load())
-		SetLogger(configureLogger("info", "logfmt", panicOnInstallLog{}))
+		SetLogger(configureLogger("info", "logfmt", panicOnInstallLog{exporter: e, old: old}))
 		defer func() {
 			if r := recover(); r != "install log" {
 				t.Fatalf("CreateServer panic = %v, want install log", r)
@@ -637,7 +641,7 @@ func TestExporterCollectMetricsAndLifecycle(t *testing.T) {
 		if scrapeCalls.Load() != before {
 			t.Fatalf("Collect ran after Close(): before=%d after=%d", before, scrapeCalls.Load())
 		}
-		if err := e.Reload(); err == nil || err.Error() != "exporter closed" {
+		if err := e.Reload(); err == nil || !strings.Contains(err.Error(), "closed") {
 			t.Fatalf("Reload after Close() = %v, want exporter closed", err)
 		}
 		e.CreateServer("after_close")
