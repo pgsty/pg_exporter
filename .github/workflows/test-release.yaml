@@ -6,6 +6,7 @@ on:
     paths:
       - '.goreleaser.yml'
       - 'Dockerfile.goreleaser'
+      - 'Makefile'
       - 'LICENSE'
       - 'pg_exporter.yml'
       - 'package/**'
@@ -42,6 +43,13 @@ jobs:
 
       - name: Run go vet
         run: go vet ./...
+
+      - name: Verify standalone RPM and DEB version overrides
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libarchive-tools
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          bash .github/scripts/test-standalone-packages.sh
 
       - name: Test GoReleaser config
         uses: goreleaser/goreleaser-action@v6

@@ -42,6 +42,13 @@ build-linux-arm64:
 r: release
 release: release-linux release-darwin
 
+# Keep the YAML defaults for direct nFPM calls. Pass Make's version via
+# nFPM's environment expansion so the value never becomes a sed expression.
+define nfpm_package
+	sed 's/^version[[:space:]]*:.*/version: "$${PG_EXPORTER_VERSION}"/' package/nfpm-$(1)-$(2).yaml | \
+		PG_EXPORTER_VERSION="$(VERSION)" nfpm package --packager $(2) --config - --target "dist/$(VERSION)"
+endef
+
 # Stage each binary where nFPM and the archive recipe will pick it up.
 # With an empty prefix the standalone commands use ./pg_exporter.
 release-linux: linux-amd64 linux-arm64
@@ -49,8 +56,8 @@ linux-amd64: export PG_EXPORTER_BUILD_PREFIX := $(LINUX_AMD_DIR)/
 linux-amd64:
 	rm -rf $(LINUX_AMD_DIR) && mkdir -p $(LINUX_AMD_DIR)
 	$(MAKE) build-$@
-	nfpm package --packager rpm --config package/nfpm-amd64-rpm.yaml --target dist/$(VERSION)
-	nfpm package --packager deb --config package/nfpm-amd64-deb.yaml --target dist/$(VERSION)
+	$(call nfpm_package,amd64,rpm)
+	$(call nfpm_package,amd64,deb)
 	cp pg_exporter.yml $(LINUX_AMD_DIR)/pg_exporter.yml
 	cp LICENSE $(LINUX_AMD_DIR)/LICENSE
 	tar -czf dist/$(VERSION)/pg_exporter-$(VERSION).linux-amd64.tar.gz -C dist/$(VERSION) pg_exporter-$(VERSION).linux-amd64
@@ -60,8 +67,8 @@ linux-arm64: export PG_EXPORTER_BUILD_PREFIX := $(LINUX_ARM_DIR)/
 linux-arm64:
 	rm -rf $(LINUX_ARM_DIR) && mkdir -p $(LINUX_ARM_DIR)
 	$(MAKE) build-$@
-	nfpm package --packager rpm --config package/nfpm-arm64-rpm.yaml --target dist/$(VERSION)
-	nfpm package --packager deb --config package/nfpm-arm64-deb.yaml --target dist/$(VERSION)
+	$(call nfpm_package,arm64,rpm)
+	$(call nfpm_package,arm64,deb)
 	cp pg_exporter.yml $(LINUX_ARM_DIR)/pg_exporter.yml
 	cp LICENSE $(LINUX_ARM_DIR)/LICENSE
 	tar -czf dist/$(VERSION)/pg_exporter-$(VERSION).linux-arm64.tar.gz -C dist/$(VERSION) pg_exporter-$(VERSION).linux-arm64
