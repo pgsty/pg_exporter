@@ -68,7 +68,7 @@ pg_replica_96:
       CASE
         WHEN NOT pg_catalog.has_column_privilege('pg_catalog.pg_stat_wal_receiver', 'status', 'SELECT') THEN NULL
         WHEN (pg_catalog.pg_stat_get_wal_receiver()).status IS DISTINCT FROM 'streaming' THEN NULL
-        WHEN wal.received = wal.replayed THEN 0
+        WHEN wal.received <= wal.replayed THEN 0
         ELSE EXTRACT(EPOCH FROM now() - wal.replayed_at)
       END AS lag,
       pg_is_in_recovery() AS is_in_recovery,
