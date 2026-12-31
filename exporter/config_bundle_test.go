@@ -284,6 +284,11 @@ func TestReplicaLagSQL(t *testing.T) {
 			age     any
 			want    float64
 		}{
+			// On restart the receiver can start at a segment boundary behind replay.
+			{true, "streaming", "0/0", "42 seconds", 0},
+			{true, "streaming", "0/0", nil, 0},
+			{true, nil, "0/0", "42 seconds", math.NaN()},
+			{false, "streaming", "0/0", "42 seconds", math.NaN()},
 			{true, "streaming", "0/1", "42 seconds", 0},
 			{true, "streaming", "0/2", "42 seconds", 42},
 			{true, "streaming", "0/2", nil, math.NaN()},

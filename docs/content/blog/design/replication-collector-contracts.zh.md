@@ -2,7 +2,7 @@
 title: "复制采集器的身份、状态与权限修正"
 linkTitle: "复制采集器修正"
 date: "2026-10-22T00:00:00+08:00"
-lastmod: "2026-12-12T00:00:00+08:00"
+lastmod: "2026-12-31T00:00:00+08:00"
 authors: [Vonng]
 description: "订阅身份、接收器状态、复制源权限和关系计数的最小修正"
 summary: "v1.5.0 修正了订阅身份与接收器状态。v1.8.0 的采集器在无法确认流复制时将备库延迟标为未知。"
@@ -11,6 +11,20 @@ tags: [Design, PostgreSQL, Compatibility, Prometheus]
 ---
 
 ## 备库本地延迟估算 {#replica-lag}
+
+### 主库空闲时重启备库 {#standby-restart}
+
+> **本地已实现，尚未发布。** 2026-12-31 决策并核验 [#119](https://github.com/pgsty/pg_exporter/issues/119)。基于 `main` 的 `d52f9b4`，修改 `0110-pg.yml` 中的 `pg_replica_only`（PG10+）、`pg_replica_96`（legacy PG9.6）和两份生成配置。尚未合入上游、打标签、打包、部署或在生产环境验证。
+
+备库重启后，PostgreSQL 可能[从 WAL 段首初始化接收位点](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/replication/walreceiverfuncs.c#L254-L313)，而备库已经回放了该段的一部分。主库空闲时，接收 LSN 可能持续小于回放 LSN。即便回放位点已与主库刷盘位点相同，v1.8.0 仍会把距上次回放事务的时间当成延迟，数值随之增长。
+
+先检查权限和接收器状态。确认正在流复制后，若 `wal.received <= wal.replayed`，返回零。若只在两个位点相等时归零，误报可能持续到下一次写入。保留两个 LSN 的原始值，已接收的 WAL 尚未回放完时仍按事务时间戳估算。本地观测无法判断上游是否已发送全部 WAL。
+
+在 PostgreSQL 10–19 上用具有 `pg_monitor` 权限的账号，在 9.6.24 上用超级用户，均在物理备库上复现了误报。重载修正后的 YAML 后，两个 LSN 保持不变，`pg_lag` 归零。暂停回放并在主库写入时延迟为正，追平后归零，断流后为 `NaN`。9.6 备库上的普通监控账号仍得到 `NaN`。PG9.1–9.5 的查询保持不变。
+
+`TestReplicaLagSQL` 覆盖两条查询在接收位点落后于回放位点时的行为，包括回放时间戳缺失和接收器状态不可见的情况。
+
+### v1.8.0 的接收器可见性检查 {#receiver-visibility}
 
 > **随 [v1.8.0](/zh/release/v1.8.0/) 发布。** 2026-12-12 决策并核验。实现已合入 `main`（`c105e17`），发布标签指向 `3149aaa`。已发布二进制归档、RPM、DEB 和容器镜像。验证范围不含生产部署及生产流量。
 

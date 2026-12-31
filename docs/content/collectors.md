@@ -169,7 +169,9 @@ The v1.5.0 configuration corrects subscription identity and receiver states. Rev
 
 ### Standby lag with pg_lag {#replica-lag}
 
-**Since v1.8.0.** Update and reload the configuration containing `0110-pg.yml`. Primaries still report zero. A standby estimates lag only when the WAL receiver visibly reports `streaming`. Matching receive and replay LSNs give zero. Otherwise the estimate is the age of the last replayed transaction timestamp in seconds. Disconnected receivers, archive-only recovery and hidden state give `NaN`.
+Primaries report zero. **Since v1.8.0**, a standby estimates lag only when the WAL receiver visibly reports `streaming`. Disconnected receivers, archive-only recovery and hidden state give `NaN`. The v1.8.0 YAML reports zero when the receive and replay LSNs match. Otherwise it reports the age in seconds of the last replayed transaction.
+
+**Unreleased [restart fix](https://github.com/pgsty/pg_exporter/issues/119).** After a standby restarts, the receive LSN can be behind the replay LSN even when replay has caught up. With streaming confirmed, the updated query reports zero whenever `receive_lsn <= replay_lsn`. To apply the fix, update the active `0110-pg.yml` or merged `pg_exporter.yml` and [reload the configuration](/api/#get-reload--post-reload). Replacing the binary alone leaves the old SQL in place.
 
 On PG10+, a login without `pg_read_all_stats` privileges may see `NaN` even while streaming because the receiver status is hidden. The built-in `pg_monitor` role includes these privileges. Standbys on PG9.1–9.5 and ordinary monitoring logins on PG9.6 always get `NaN`. Do not grant `SUPERUSER` just to obtain a lag estimate.
 

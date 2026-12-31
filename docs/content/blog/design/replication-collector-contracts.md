@@ -2,7 +2,7 @@
 title: "Correcting Replication Collector Identity and Semantics"
 linkTitle: "Replication Collector Corrections"
 date: "2026-10-22T00:00:00+08:00"
-lastmod: "2026-12-12T00:00:00+08:00"
+lastmod: "2026-12-31T00:00:00+08:00"
 authors: [Vonng]
 description: "Minimal corrections to subscription identity, receiver states, origin permissions, and relation counts"
 summary: "v1.5.0 corrected subscription identity and receiver states. In v1.8.0, standby lag is unknown when the receiver cannot confirm streaming."
@@ -11,6 +11,20 @@ tags: [Design, PostgreSQL, Compatibility, Prometheus]
 ---
 
 ## Local lag on a standby {#replica-lag}
+
+### Restarting a standby while the primary is idle {#standby-restart}
+
+> **Implemented locally, unreleased.** Decided and verified on 2026-12-31 for [#119](https://github.com/pgsty/pg_exporter/issues/119). The change covers `pg_replica_only` (PG10+) and `pg_replica_96` (legacy PG9.6) in `0110-pg.yml` and both generated bundles, based on `main` at `d52f9b4`. Merge, tagging, packaging, deployment and production verification are pending.
+
+After a restart, PostgreSQL can [initialize the WAL receiver at the start of a segment](https://github.com/postgres/postgres/blob/REL_18_7/src/backend/replication/walreceiverfuncs.c#L254-L313) that the standby has already partly replayed. On an idle primary the receive LSN can stay behind the replay LSN. The v1.8.0 equality check then reports the increasing age of the last replayed transaction even when replay matches the primary's flush LSN.
+
+Keep the permission and streaming checks first. Once streaming is confirmed, return zero when `wal.received <= wal.replayed`. Waiting for the two positions to match can leave a false alarm in place until the next write. Preserve both raw LSNs. When received WAL is waiting for replay, keep the existing timestamp estimate. This local measurement cannot establish whether the upstream has sent all its WAL.
+
+We reproduced the false reading on physical standbys running PostgreSQL 10–19 with a `pg_monitor` login and on 9.6.24 with a superuser. Reloading the corrected YAML brought `pg_lag` to zero without changing either LSN. Pausing replay and writing on the primary produced positive lag. Catching up restored zero and disconnecting the upstream produced `NaN`. An ordinary monitoring login on 9.6 continued to see `NaN` on the standby. The PG9.1–9.5 query is unchanged.
+
+`TestReplicaLagSQL` checks both affected queries with a receive LSN behind replay, including cases where the replay timestamp is missing or the receiver state is hidden.
+
+### Receiver visibility in v1.8.0 {#receiver-visibility}
 
 > **Shipped in [v1.8.0](/release/v1.8.0/).** Decided and verified on 2026-12-12. The implementation landed on `main` at `c105e17`. The release tag points to `3149aaa`. Binary archives, RPMs, DEBs and container images are published. Production deployment and live traffic verification remain outside this scope.
 
